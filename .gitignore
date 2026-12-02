@@ -10,4 +10,8 @@ playwright-report/
 *.p12
 *.pfx
 __pycache__/
-/docs/deployment-aliyun.md
+
+# Keep deployment scripts and environment-specific details in local files.
+/deploy/
+/docs/*aliyun*
+/docs/*阿里云*

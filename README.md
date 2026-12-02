@@ -2,7 +2,7 @@
 
 基于 [pandao/editor.md](https://github.com/pandao/editor.md) 和用户提供的 `editor.md-master.zip` 开发。支持 Markdown 编辑与实时预览、Markdown 转 HTML、HTML 转 Markdown。界面与操作提示为中文。
 
-当前版本 **1.2.0**。支持账号登录、游客体验、管理员用户管理、线上云盘和本地目录。已部署到阿里云，可 [在线使用墨页](https://privseek.cn/moye/)。
+当前版本 **1.2.0**。支持账号登录、游客体验、管理员用户管理、线上云盘和本地目录。
 
 1.0.2 支持直接粘贴 Markdown 表格、网页/聊天界面的已排版表格，以及 Excel/表格软件的制表符数据。表格粘贴后自动转换为 Markdown，并在文档编辑页显示实时预览。
 
@@ -96,43 +96,11 @@
 
 支持深色外观及窄屏布局。窄屏时编辑区和预览区上下排列。
 
-## 部署账号版
+## 账号服务配置
 
 服务默认绑定本机回环地址。通过 `--port` 指定端口，`--data` 或 `MOYE_DATA_DIR` 指定私有数据根目录，本地默认 `~/.moye/`。其中 `accounts.sqlite3` 存储用户、带盐密码摘要和会话摘要，`doc/账号/` 指向该账号当前的一组 Markdown 文件，`versions/` 和当前版本索引一起保证整批保存一致。备份时应保留整个数据目录及其符号链接。每次云盘保存最多 32 MiB 请求数据。
 
-在已有阿里云 HTTPS 站点部署时，把项目安装在静态站点根目录之外。下列 systemd 服务示例使用 `/opt/moye` 放置本版本源码，使用独立的 `/var/lib/moye` 持久化数据。
-
-```ini
-[Unit]
-Description=Moye documents
-After=network.target
-
-[Service]
-DynamicUser=yes
-StateDirectory=moye
-EnvironmentFile=-/etc/moye/bootstrap.env
-WorkingDirectory=/opt/moye
-ExecStart=/usr/bin/python3 /opt/moye/server.py --port 8765 --data /var/lib/moye
-Restart=on-failure
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-```
-
-首次部署时，在仅 root 可读的 `/etc/moye/bootstrap.env` 中设置 `MOYE_INITIAL_ADMIN_PASSWORD`，启动并确认管理员可登录后可移除该文件。将服务配置保存为 `/etc/systemd/system/moye.service`，用 `systemctl daemon-reload` 和 `systemctl enable --now moye` 启动。把 HTTPS 站点已有的墨页静态资源 location 替换为以下配置，再执行 `nginx -t` 并重载。其他站点路由可以继续使用原配置。
-
-```nginx
-location = /moye { return 301 /moye/; }
-location ^~ /moye/ {
-    client_max_body_size 32m;
-    proxy_pass http://127.0.0.1:8765;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-}
-```
-
-浏览器使用的云盘路径为 `/moye/doc/账号/`。数据只通过已认证的同源 API 读写。服务器物理路径在上述示例中为 `/var/lib/moye/doc/账号/`。旧版静态部署脚本适用于 1.1.0。
+浏览器使用的云盘路径为 `/moye/doc/账号/`。数据只通过已认证的同源 API 读写。
 
 ## 开发说明
 
