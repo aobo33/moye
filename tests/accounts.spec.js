@@ -43,7 +43,11 @@ test('tourist login and profile controls respect the guest boundary',async({page
   for(const action of ['#user-info','#user-password']) {
     await menu(page,action); await expect(page.locator('#toast')).toHaveText('游客模式不支持');
   }
-  await page.locator('#storage-settings').click();
+  await expect(page.getByRole('link',{name:/Built with Editor/})).toHaveCount(0);
+  await page.locator('#user-button').click();
+  await expect(page.locator('#user-password + #menu-storage')).toHaveText('存储设置');
+  await page.getByRole('button',{name:'存储设置', exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'存储设置'})).toBeVisible();
   await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/default/');
   await expect(page.locator('#pick-local')).toHaveCount(0);
   await expect(page.locator('#admin-entry')).toBeHidden();
@@ -112,16 +116,20 @@ test('local directory reads and writes files, remembers handle and keeps cloud s
   await page.addInitScript(()=>{ window.showDirectoryPicker=async()=> (await navigator.storage.getDirectory()).getDirectoryHandle('本地笔记',{create:true}); });
   await login(page,'local_user','test-password');
   await page.evaluate(async()=>{const dir=await window.showDirectoryPicker();const f=await dir.getFileHandle('已有文件.md',{create:true});const w=await f.createWritable();await w.write('# 来自目录');await w.close();});
-  await page.locator('#storage-settings').click(); await page.locator('#pick-local').click();
+  await menu(page,'#menu-storage'); await page.locator('#pick-local').click();
   await expect(page.locator('#markdown-preview h1')).toHaveText('来自目录');
   await value(page,'# 本地修改'); await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
   async function disk(){return page.evaluate(async()=> (await (await (await window.showDirectoryPicker()).getFileHandle('已有文件.md')).getFile()).text());}
   expect(await disk()).toBe('# 本地修改');
   await page.reload(); await expect(page.locator('#markdown-preview h1')).toHaveText('本地修改');
   await page.evaluate(async()=>{const f=await (await window.showDirectoryPicker()).getFileHandle('已有文件.md');const w=await f.createWritable();await w.write('# 外部更新');await w.close();});
-  await page.locator('#storage-settings').click(); await page.locator('#reread-local').click(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
-  await page.locator('#storage-settings').click(); await page.locator('#use-cloud').click();
-  await expect(page.locator('#storage-summary')).toHaveText('/moye/doc/local_user/');
+  await menu(page,'#menu-storage'); await page.locator('#reread-local').click(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
+  await menu(page,'#menu-storage'); await page.locator('#use-cloud').click();
+  await expect(page.getByRole('dialog',{name:'存储设置'})).toBeHidden();
+  await menu(page,'#menu-storage');
+  await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/local_user/');
+  await expect(page.locator('#use-cloud')).toHaveCount(0);
+  await page.getByRole('button',{name:'关闭', exact:true}).click();
   await expect(page.locator('.document-row')).toHaveCount(0);
   expect(await disk()).toBe('# 外部更新');
   await page.reload();await expect(page.locator('.document-row')).toHaveCount(0);
@@ -130,8 +138,11 @@ test('local edits preserve an externally changed file and stay available to down
   await createUser(request,'conflict_user');
   await page.addInitScript(()=>{ window.showDirectoryPicker=async()=> (await navigator.storage.getDirectory()).getDirectoryHandle('手稿',{create:true}); });
   await login(page,'conflict_user','test-password');
-  await page.locator('#storage-settings').click(); await page.locator('#pick-local').click();
-  await expect(page.locator('#storage-summary')).toHaveText('本地 · 手稿');
+  await menu(page,'#menu-storage'); await page.locator('#pick-local').click();
+  await expect(page.getByRole('dialog',{name:'存储设置'})).toBeHidden();
+  await menu(page,'#menu-storage');
+  await expect(page.locator('.storage-choice').last()).toContainText('手稿');
+  await page.getByRole('button',{name:'关闭', exact:true}).click();
   await page.locator('#new-document').click();
   await page.locator('#document-title').fill('现场记录'); await page.locator('#document-title').press('Enter');
   await value(page,'原稿'); await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');

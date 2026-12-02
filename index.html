@@ -52,16 +52,14 @@
       <button class="import-zone" id="sidebar-import"><span data-icon="upload"></span><span>导入本地文件<small>.md / .txt / .html</small></span></button>
     </div>
     <div class="sidebar-bottom">
-      <button id="storage-settings" class="storage-card"><span data-icon="folder"></span><span><strong>文档保存目录</strong><small id="storage-summary">游客 · 浏览器草稿</small></span><span data-icon="chevron"></span></button>
       <button class="admin-entry" id="admin-entry" hidden><span data-icon="shield"></span>后台管理</button>
       <div class="sidebar-links"><button id="help-button"><span data-icon="help"></span>使用指南</button><button id="theme-button" title="切换深色外观" aria-label="切换深色外观"><span data-icon="moon"></span></button></div>
-      <a class="powered" href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Built with Editor.md <span>↗</span></a>
     </div>
   </aside>
   <div class="app-main">
     <header class="app-header">
       <div class="breadcrumb"><button id="mobile-library-button" class="icon-button" title="打开我的文档" aria-label="打开我的文档" aria-expanded="false" aria-controls="document-library"><span data-icon="folder"></span></button><span class="workspace-icon" data-icon="folder"></span><span class="workspace-label">工作空间</span><span class="crumb-divider">/</span><strong id="view-title">文档编辑</strong></div>
-      <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>打开文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret">⌄</span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="menu-storage">文档保存目录</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
+      <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>打开文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret">⌄</span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="menu-storage">存储设置</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
     </header>
     <main id="workspace" tabindex="-1">
       <section id="editor-view" class="view active" aria-label="Markdown 文档编辑">

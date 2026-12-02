@@ -51,7 +51,6 @@
     if (user) $('#user-avatar').src = avatarURL(user.avatar);
     $('#user-exit').textContent = user ? '退出登录' : '返回登录';
     $('#admin-entry').hidden = $('#menu-admin').hidden = !user?.admin;
-    $('#storage-summary').textContent = !source ? '游客 · 浏览器草稿' : source.mode === 'cloud' ? cloudPath() : '本地 · ' + source.label;
     if (source) $('#storage-footnote').textContent = '自动保存至' + (source.mode === 'cloud' ? '线上云盘目录 ' : '本地存储目录 ') + source.label;
   }
   function dialog(title, body, wide = false) {
@@ -152,7 +151,7 @@
     const path = esc(cloudPath());
     let html = '<section class="storage-choice"><strong>线上云盘目录</strong><code>' + path + '</code><small>按登录账号自动分配</small>' + (localMode ? '<button class="button button-outline" id="use-cloud">切换至线上云盘</button>' : '') + '</section>';
     html += '<section class="storage-choice"><strong>本地存储目录</strong><small>' + (localMode ? '当前目录：' + esc(source.label) : '打开电脑目录中的 Markdown 文件') + '</small>' + (user ? '<button id="pick-local" class="button button-outline">选择本地目录</button>' + (localMode ? '<button id="reread-local" class="button button-outline">重新读取目录</button>' : '') : '') + '</section><p>' + (user ? '切换后打开目标目录已有的文档，原目录中的文档继续保留。' : '游客模式不支持目录读写。可以在浏览器中编辑和下载文档。') + '</p>';
-    dialog('文档保存目录设置',html);
+    dialog('存储设置',html);
     if (!user) return;
     if ($('#use-cloud')) $('#use-cloud').onclick = guarded(async () => { await editor.flush(); await activate(await cloud(),true); });
     if ($('#reread-local')) $('#reread-local').onclick = guarded(async () => { await editor.flush(); await activate(await local(source.handle,true),false); });
@@ -208,7 +207,7 @@
     $('#user-button').onclick = () => setMenu($('#user-menu').hidden);
     document.addEventListener('click',event => { if (!event.target.closest('.user-controls')) setMenu(false); });
     document.addEventListener('keydown',event => { if (event.key === 'Escape' && !$('#user-menu').hidden) { setMenu(false); $('#user-button').focus(); } });
-    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#menu-storage':storage,'#storage-settings':storage,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
+    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#menu-storage':storage,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
     for (const [selector,fn] of Object.entries(actions)) $(selector).onclick = guarded(async () => { setMenu(false); await fn(); });
     if (guestFlag()) return guest();
     if (location.protocol !== 'file:') {
