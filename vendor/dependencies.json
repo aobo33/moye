@@ -1,0 +1,54 @@
+{
+  "editormd": {
+    "version": "1.5.0",
+    "source": "https://github.com/pandao/editor.md",
+    "archive": "editor.md-master.zip",
+    "commit": "63786e671e2c1a1fd2be25b54a8910cd3bbc7c0a",
+    "license": "MIT"
+  },
+  "jquery": {
+    "version": "3.7.1",
+    "license": "MIT",
+    "source": {
+      "url": "git+https://github.com/jquery/jquery.git",
+      "type": "git"
+    },
+    "integrity": "sha512-m4avr8yL8kmFN8psrbFFFmB/If14iN5o9nw/NgnnM+kybDJpRsAynV2BsfpTYrTRysYUdADVD7CkUUizgkpLfg=="
+  },
+  "marked": {
+    "version": "18.2.0",
+    "license": "MIT",
+    "source": {
+      "url": "git+https://github.com/markedjs/marked.git",
+      "type": "git"
+    },
+    "integrity": "sha512-KaeL+tAbtvI930q7HE2PN5lYXYdT8EiSmxHlN6F3rsfb57wd5mp5W5TLazpdj4inTQBJdgjYwbs40W/0VUGU+Q=="
+  },
+  "turndown": {
+    "version": "7.2.5",
+    "license": "MIT",
+    "source": {
+      "url": "git+https://github.com/mixmark-io/turndown.git",
+      "type": "git"
+    },
+    "integrity": "sha512-EKZvCCFHh8sWttpAMs10U6niZFJ2cpz8LkCPlylxoG4JcHF50J7EHnnBW3AY1qXtUMu7kDjCp7dnggB1sIbqEQ=="
+  },
+  "turndown-plugin-gfm": {
+    "version": "1.0.2",
+    "license": "MIT",
+    "source": {
+      "url": "git+https://github.com/domchristie/turndown-plugin-gfm.git",
+      "type": "git"
+    },
+    "integrity": "sha512-vwz9tfvF7XN/jE0dGoBei3FXWuvll78ohzCZQuOb+ZjWrs3a0XhQVomJEb2Qh4VHTPNRO4GPZh0V7VRbiWwkRg=="
+  },
+  "dompurify": {
+    "version": "3.4.17",
+    "license": "(MPL-2.0 OR Apache-2.0)",
+    "source": {
+      "url": "git://github.com/cure53/DOMPurify.git",
+      "type": "git"
+    },
+    "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w=="
+  }
+}

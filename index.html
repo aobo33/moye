@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="墨页：基于 Editor.md 的本地 Markdown 编辑器，支持实时预览、Markdown 与 HTML 双向转换。">
+  <title>墨页 · Markdown 文档</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="vendor/editormd/css/editormd.min.css">
+  <link rel="stylesheet" href="vendor/editormd/lib/codemirror/codemirror.min.css">
+  <link rel="stylesheet" href="vendor/editormd/lib/codemirror/addon/dialog/dialog.css">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="vendor/jquery/jquery.min.js"></script>
+  <script defer src="vendor/editormd/lib/codemirror/codemirror.min.js"></script>
+  <script defer src="vendor/editormd/lib/codemirror/modes.min.js"></script>
+  <script defer src="vendor/editormd/lib/codemirror/addons.min.js"></script>
+  <script defer src="vendor/editormd/lib/codemirror/addon/runmode/runmode.js"></script>
+  <script defer src="vendor/marked/marked.umd.js"></script>
+  <script defer src="vendor/editormd/editormd.min.js"></script>
+  <script defer src="vendor/turndown/turndown.js"></script>
+  <script defer src="vendor/turndown-plugin-gfm/turndown-plugin-gfm.js"></script>
+  <script defer src="vendor/dompurify/purify.min.js"></script>
+  <script defer src="assets/content-style.js"></script>
+  <link rel="stylesheet" href="accounts.css">
+  <script defer src="directory.js"></script>
+  <script defer src="account.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body class="at-login">
+  <section id="login-page" aria-label="墨页登录">
+    <header class="login-mast"><div class="brand"><span class="brand-mark">m<span>•</span></span><span>墨页<small>MARKDOWN STUDIO</small></span></div></header>
+    <div class="login-layout">
+      <div class="login-intro"><div class="book-art" aria-hidden="true"><div class="book-shadow"></div><div class="book-cover"></div><div class="book-pages"></div><div class="book-face"><i></i><span>墨<br>页</span><b></b></div><div class="book-ribbon"></div></div><h1>欢迎使用墨页文档</h1><p>落笔成墨，页载真知</p></div>
+      <div class="login-card"><h2>账号登录</h2><form id="login-form"><label for="login-account">用户账号</label><input id="login-account" name="username" class="dialog-input" required autocomplete="username" maxlength="48" placeholder="请输入账号"><label for="login-password">密码</label><input id="login-password" name="password" type="password" class="dialog-input" required autocomplete="current-password" maxlength="128" placeholder="请输入密码"><div id="login-error" role="status"></div><button class="button button-primary" type="submit">登录</button></form><div class="login-divider"><span>或</span></div><button id="guest-login" class="button button-outline">以游客身份体验</button></div>
+    </div>
+  </section>
+  <a class="skip-link" href="#workspace">跳至编辑区</a>
+  <aside class="sidebar" aria-label="主导航">
+    <a href="#" class="brand" aria-label="墨页首页"><span class="brand-mark">m<span>•</span></span><span>墨页<small>MARKDOWN STUDIO</small></span></a>
+    <div class="nav-caption">工作空间</div>
+    <nav class="main-nav">
+      <button class="nav-item active" data-view="editor"><span data-icon="edit"></span>文档编辑<span class="nav-tag">MD</span></button>
+      <button class="nav-item" data-view="markdown-html"><span data-icon="code"></span>Markdown 转 HTML</button>
+      <button class="nav-item" data-view="html-markdown"><span data-icon="convert"></span>HTML 转 Markdown</button>
+    </nav>
+    <div id="document-library" class="document-library" aria-label="我的文档目录">
+      <div class="library-mobile-heading"><strong>我的文档</strong><button id="close-library" class="icon-button" aria-label="关闭文档目录"><span data-icon="close"></span></button></div>
+      <div class="document-heading"><span>我的文档</span><div class="library-actions"><button id="new-folder" class="icon-button" title="新增目录" aria-label="新增目录"><span data-icon="folder-plus"></span></button><button id="sidebar-new" class="icon-button" title="新建文档" aria-label="新建文档"><span data-icon="plus"></span></button></div></div>
+      <div id="document-list" class="document-list" aria-label="本地文档"></div>
+      <button class="import-zone" id="sidebar-import"><span data-icon="upload"></span><span>导入本地文件<small>.md / .txt / .html</small></span></button>
+    </div>
+    <div class="sidebar-bottom">
+      <button id="storage-settings" class="storage-card"><span data-icon="folder"></span><span><strong>文档保存目录</strong><small id="storage-summary">游客 · 浏览器草稿</small></span><span data-icon="chevron"></span></button>
+      <button class="admin-entry" id="admin-entry" hidden><span data-icon="shield"></span>后台管理</button>
+      <div class="sidebar-links"><button id="help-button"><span data-icon="help"></span>使用指南</button><button id="theme-button" title="切换深色外观" aria-label="切换深色外观"><span data-icon="moon"></span></button></div>
+      <a class="powered" href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Built with Editor.md <span>↗</span></a>
+    </div>
+  </aside>
+  <div class="app-main">
+    <header class="app-header">
+      <div class="breadcrumb"><button id="mobile-library-button" class="icon-button" title="打开我的文档" aria-label="打开我的文档" aria-expanded="false" aria-controls="document-library"><span data-icon="folder"></span></button><span class="workspace-icon" data-icon="folder"></span><span class="workspace-label">工作空间</span><span class="crumb-divider">/</span><strong id="view-title">文档编辑</strong></div>
+      <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>打开文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret">⌄</span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="menu-storage">文档保存目录</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
+    </header>
+    <main id="workspace" tabindex="-1">
+      <section id="editor-view" class="view active" aria-label="Markdown 文档编辑">
+        <div class="empty-folder-view"><span class="empty-folder-icon" data-icon="folder"></span><h1 id="empty-folder-title">这个目录还没有文档</h1><p id="empty-folder-description"></p><button id="empty-new-document" class="button button-primary"><span data-icon="plus"></span>新建文档</button></div>
+        <div class="document-top">
+          <div class="document-title-wrap"><span class="file-badge" data-icon="file"></span><div><label class="sr-only" for="document-title">文档名称</label><input id="document-title" value="欢迎使用墨页" maxlength="100" spellcheck="false"><div class="document-meta"><span id="save-status" role="status">正在加载…</span><button id="retry-save" class="text-button" hidden>重试保存</button><span>·</span><span id="document-folder">默认目录</span></div></div></div>
+          <div class="document-actions"><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>保存 .md</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button></div>
+        </div>
+        <div class="editor-card">
+          <div class="format-toolbar" role="toolbar" aria-label="Markdown 格式工具">
+            <div class="tool-group"><button data-format="undo" title="撤销（⌘/Ctrl Z）" aria-label="撤销"><span data-icon="undo"></span></button><button data-format="redo" title="重做（⌘/Ctrl Shift Z）" aria-label="重做"><span data-icon="redo"></span></button></div>
+            <div class="tool-group"><button data-format="heading" title="二级标题" aria-label="插入标题"><b class="heading-tool">H<span>2</span></b></button><button data-format="bold" title="加粗（⌘/Ctrl B）" aria-label="加粗"><b>B</b></button><button data-format="italic" title="斜体（⌘/Ctrl I）" aria-label="斜体"><i>I</i></button><button data-format="strike" title="删除线" aria-label="删除线"><s>S</s></button></div>
+            <div class="tool-group"><button data-format="quote" title="引用" aria-label="插入引用"><span data-icon="quote"></span></button><button data-format="list" title="无序列表" aria-label="插入无序列表"><span data-icon="list"></span></button><button data-format="ordered" title="有序列表" aria-label="插入有序列表"><span data-icon="ordered"></span></button><button data-format="task" title="任务清单" aria-label="插入任务清单"><span data-icon="check"></span></button></div>
+            <div class="tool-group"><button data-format="link" title="链接（⌘/Ctrl K）" aria-label="插入链接"><span data-icon="link"></span></button><button data-format="image" title="插入图片链接或本地图片" aria-label="插入图片"><span data-icon="image"></span></button><button data-format="code" title="代码块" aria-label="插入代码块"><span data-icon="code"></span></button><button data-format="table" title="表格" aria-label="插入表格"><span data-icon="table"></span></button><button data-format="hr" title="分隔线" aria-label="插入分隔线"><span data-icon="minus"></span></button></div>
+            <div class="toolbar-end"><button id="find-button" title="查找（⌘/Ctrl F）" aria-label="查找"><span data-icon="search"></span></button><button id="focus-button" title="专注模式（Esc 退出）" aria-label="切换专注模式" aria-pressed="false"><span data-icon="expand"></span></button></div>
+          </div>
+          <div class="pane-headers"><div><span class="pane-dot"></span><strong>Markdown 源码</strong><span class="pane-description">表格与排版见右侧预览</span></div><div><div class="preview-tabs" role="tablist" aria-label="输出视图"><button id="preview-tab" role="tab" aria-selected="true">实时预览</button><button id="source-tab" role="tab" aria-selected="false">HTML 源码</button></div><div class="preview-actions"><button id="sync-button" class="icon-button" aria-pressed="true" title="切换同步滚动" aria-label="切换同步滚动"><span data-icon="link"></span></button><button id="copy-output" class="icon-button" title="复制 HTML 源码" aria-label="复制 HTML 源码"><span data-icon="copy"></span></button></div></div></div>
+          <div class="split-editor" id="editor-split">
+            <div class="markdown-pane"><div id="markdown-editor"><textarea aria-label="Markdown 编辑区"></textarea></div></div>
+            <div class="output-pane"><div id="markdown-preview" class="markdown-content" role="tabpanel" aria-labelledby="preview-tab"></div><div id="html-output" class="source-output" role="tabpanel" aria-labelledby="source-tab" hidden><textarea aria-label="HTML 转换结果"></textarea></div></div>
+          </div>
+          <div class="editor-status"><div><span id="character-count">0 字符</span><span id="line-count">0 行</span><span id="reading-time">约 1 分钟阅读</span></div><div><span id="cursor-position">行 1，列 1</span><span>UTF-8</span><span class="status-green"><i></i>实时预览</span></div></div>
+        </div>
+        <div class="workspace-footnote"><span><span data-icon="shield"></span><span id="storage-footnote">文档自动保存在当前浏览器，重要内容请另存为文件。</span></span><span>⌘ / Ctrl + S 保存文档</span></div>
+      </section>
+      <section id="converter-view" class="view" aria-label="HTML 转 Markdown">
+        <div class="converter-title"><div><div class="eyebrow">让内容自由流动</div><h1>HTML 转 Markdown<span>↗</span></h1><p>粘贴 HTML 或导入文件，把网页内容变成干净的 Markdown。</p></div><button id="converter-open" class="button button-outline"><span data-icon="upload"></span>导入 HTML</button></div>
+        <div class="conversion-note"><span data-icon="info"></span><span>支持常用文本格式和表格；合并单元格会展开并重复内容，网页样式与交互不会转换。</span></div>
+        <div class="converter-card"><div class="converter-toolbar"><div><strong>HTML 输入</strong><button class="text-button" id="html-example">载入示例</button><button class="text-button" id="clear-html">清空</button></div><div><strong>Markdown 结果</strong><button class="text-button" id="copy-markdown"><span data-icon="copy"></span>复制</button><button class="text-button" id="download-converted"><span data-icon="download"></span>下载 .md</button></div></div><div class="converter-editors"><div id="html-input"><textarea aria-label="待转换的 HTML"></textarea></div><div id="converted-markdown"><textarea aria-label="转换后的 Markdown"></textarea></div></div><div class="converter-bottom"><span id="conversion-status" role="status">输入 HTML 后自动转换</span><div><button class="button button-plain" id="convert-html"><span data-icon="convert"></span>立即转换</button><button class="button button-primary" id="use-converted">在编辑器中打开<span data-icon="arrow"></span></button></div></div></div>
+        <p class="converter-tip"><span data-icon="shield"></span>转换全部在本地完成。脚本、嵌入页面及危险链接会被移除。</p>
+      </section>
+    </main>
+  </div>
+  <button id="library-backdrop" class="library-backdrop" aria-label="关闭文档目录" hidden></button>
+  <input type="file" id="file-input" accept=".md,.markdown,.txt,.html,.htm,text/markdown,text/plain,text/html" hidden>
+  <input type="file" id="image-input" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <dialog id="app-dialog" aria-labelledby="dialog-title"><div class="dialog-heading"><h2 id="dialog-title"></h2><button id="close-dialog" class="icon-button" aria-label="关闭对话框"><span data-icon="close"></span></button></div><div id="dialog-content"></div></dialog>
+  <noscript>请启用浏览器 JavaScript 后使用墨页编辑器。</noscript>
+</body>
+</html>

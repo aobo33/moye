@@ -1,0 +1,223 @@
+(() => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const esc = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
+  const avatarURL = n => 'assets/avatars/' + String(n).padStart(2,'0') + '.png';
+  const cloudPath = () => '/moye/doc/' + (user?.account || 'default') + '/';
+  let user = null, editor, source, panel, busy = false;
+  const guestKey = 'moye.guest';
+  function guestFlag(value) {
+    try {
+      if (value === undefined) return sessionStorage.getItem(guestKey) === '1';
+      if (value) sessionStorage.setItem(guestKey,'1'); else sessionStorage.removeItem(guestKey);
+    } catch (_) { /* Offline guest editing can run without session storage. */ }
+  }
+  async function api(route, method = 'GET', body) {
+    if (location.protocol === 'file:') throw new Error('账号登录需要墨页服务。请运行项目中的「启动墨页.command」，或使用已配置服务的网站地址。');
+    let response;
+    try {
+      response = await fetch(new URL('api/' + route, location.href), {method, credentials:'same-origin', cache:'no-store', headers:{'Content-Type':'application/json','X-Moye-Request':'1','X-Moye-User':user?.id || ''}, body: method === 'GET' ? undefined : JSON.stringify(body || {})});
+    } catch (_) { throw new Error('无法连接墨页服务，请检查网络后重试。'); }
+    if (!response.headers.get('Content-Type')?.includes('application/json')) throw new Error('此地址尚未提供墨页账号服务。可以进入游客模式，或启动墨页服务后登录。');
+    const data = await response.json();
+    if (!response.ok) { const e = new Error(data.error || '请求失败，请重试。'); e.status = response.status; throw e; }
+    return data;
+  }
+  async function cloud() {
+    const result = await api('workspace');
+    let revision = result.revision;
+    return { mode:'cloud', label:cloudPath(), workspace:result.workspace, async save(workspace) {
+      const next = await api('workspace','PUT',{revision, workspace}); revision = next.revision;
+    }};
+  }
+  async function verifySession() {
+    if (!user || (await api('session')).user?.id !== user.id) throw new Error('登录已失效，请下载编辑内容并重新登录。');
+  }
+  async function local(handle, request) {
+    const options = {mode:'readwrite'};
+    let permission = await handle.queryPermission(options);
+    if (permission !== 'granted' && request) permission = await handle.requestPermission(options);
+    if (permission !== 'granted') throw new Error('请授权读取和保存本地目录。');
+    await verifySession();
+    const target = await MoyeDirectory.openLocal(handle);
+    const save = target.save;
+    target.save = async workspace => { await verifySession(); await save(workspace); };
+    return target;
+  }
+  function renderIdentity() {
+    $('#user-name').textContent = user?.name || '游客';
+    $('#guest-avatar').hidden = !!user;
+    $('#user-avatar').hidden = !user;
+    if (user) $('#user-avatar').src = avatarURL(user.avatar);
+    $('#user-exit').textContent = user ? '退出登录' : '返回登录';
+    $('#admin-entry').hidden = $('#menu-admin').hidden = !user?.admin;
+    $('#storage-summary').textContent = !source ? '游客 · 浏览器草稿' : source.mode === 'cloud' ? cloudPath() : '本地 · ' + source.label;
+    if (source) $('#storage-footnote').textContent = '自动保存至' + (source.mode === 'cloud' ? '线上云盘目录 ' : '本地存储目录 ') + source.label;
+  }
+  function dialog(title, body, wide = false) {
+    if (panel.open) panel.close();
+    panel.classList.toggle('wide',wide);
+    panel.innerHTML = '<div class="account-heading"><h2 id="account-heading"></h2><button class="account-close" aria-label="关闭">×</button></div>' + body + '<p class="account-error" role="alert"></p>';
+    $('#account-heading').textContent = title;
+    panel.querySelector('.account-close').onclick = () => { if (!busy) panel.close(); };
+    panel.showModal();
+  }
+  function error(e) {
+    const message = e.name === 'NotAllowedError' ? '浏览器未授予目录权限，请重新选择并允许读写。' : e.message;
+    if (panel.open) panel.querySelector('.account-error').textContent = message;
+    else if (document.body.classList.contains('at-login')) $('#login-error').textContent = message;
+    else editor.toast(message,true);
+  }
+  function guarded(fn) {
+    return async event => {
+      event?.preventDefault();
+      if (busy) return;
+      busy = true;
+      try { await fn(event); }
+      catch (e) { if (e.name !== 'AbortError') error(e); }
+      finally { busy = false; }
+    };
+  }
+  function setMenu(open) {
+    $('#user-menu').hidden = !open;
+    $('#user-button').setAttribute('aria-expanded',String(open));
+  }
+  function guestMessage() { editor.toast('游客模式不支持',true); }
+  function profile() {
+    if (!user) return guestMessage();
+    const fields = [['用户账号',user.account],['真实名称',user.name],['邮箱',user.email],['手机号',user.phone]];
+    dialog('用户信息','<img class="profile-avatar" alt="用户头像" src="' + avatarURL(user.avatar) + '"><dl class="profile-data">' + fields.map(([label,value]) => '<dt>' + label + '</dt><dd>' + esc(value || '未填写') + '</dd>').join('') + '</dl>');
+  }
+  function password() {
+    if (!user) return guestMessage();
+    dialog('修改密码','<form id="password-form" class="account-form"><label for="new-password">新密码</label><input class="dialog-input" id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><label for="repeat-password">确认新密码</label><input class="dialog-input" id="repeat-password" type="password" autocomplete="new-password" required><div class="dialog-buttons"><button class="button button-primary">保存密码</button></div></form>');
+    $('#password-form').onsubmit = guarded(async () => {
+      if ($('#repeat-password').value !== $('#new-password').value) throw new Error('两次输入的密码不一致。');
+      await api('password','PUT',{password:$('#new-password').value});
+      panel.close(); editor.toast('密码已修改');
+    });
+  }
+  async function admin() {
+    if (!user?.admin) return;
+    const {users} = await api('users');
+    const self = users.find(u => u.id === user.id);
+    if (self) { user = self; renderIdentity(); }
+    dialog('后台管理','<div class="admin-tools"><strong>用户管理</strong><button id="add-user" class="button button-primary">新增用户</button></div><div class="user-table-scroll"><table class="user-table"><thead><tr>' + ['头像','用户账号','真实名称','邮箱','手机号','操作'].map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody></tbody></table></div>',true);
+    $('#add-user').onclick = () => userForm(null);
+    for (const item of users) {
+      const row = $('.user-table tbody').insertRow();
+      row.innerHTML = '<td><img class="table-avatar" alt="" src="' + avatarURL(item.avatar) + '"></td>' + [item.account,item.name,item.email,item.phone].map(v => '<td>' + esc(v || '—') + '</td>').join('') + '<td><button class="text-button edit-user">修改</button>' + (item.admin ? '' : '<button class="text-button delete-user">删除</button>') + '</td>';
+      row.querySelector('.edit-user').onclick = () => userForm(item);
+      if (!item.admin) row.querySelector('.delete-user').onclick = () => {
+        dialog('删除用户','<p>确认删除「' + esc(item.name) + '」（' + esc(item.account) + '）？该用户将退出登录。服务器保留其文档归档。</p><div class="dialog-buttons"><button class="button button-outline" id="cancel-user">取消</button><button class="button button-primary" id="confirm-user-delete">删除用户</button></div>');
+        $('#cancel-user').onclick = guarded(admin);
+        $('#confirm-user-delete').onclick = guarded(async () => { await api('users/'+item.id,'DELETE'); await admin(); });
+      };
+    }
+  }
+  function userForm(item) {
+    const info = item || {account:'',name:'',email:'',phone:'',avatar:1};
+    const fields = [['account','用户账号','text',48],['name','真实名称','text',80],['email','邮箱','email',254],['phone','手机号','tel',32],['password',item ? '新密码（留空保留原密码）':'密码','password',128]];
+    dialog(item ? '修改用户' : '新增用户','<button id="back-users" class="account-back">‹ 返回用户列表</button><form class="account-form" id="user-form"><div class="account-grid">' + fields.map(([key,label,type,max]) => '<div><label for="field-' + key + '">' + label + '</label><input id="field-' + key + '" name="' + key + '" class="dialog-input" type="' + type + '" maxlength="' + max + '" value="' + esc(info[key] || '') + '" ' + (key === 'password' ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="off"') + (['account','name'].includes(key) || (!item && key === 'password') ? ' required' : '') + (item?.admin && key === 'account' ? ' readonly' : '') + '></div>').join('') + '</div><label>选择头像</label><div class="avatar-list" role="group" aria-label="选择头像"></div><div class="dialog-buttons"><button class="button button-primary">保存用户</button></div></form>');
+    let avatar = info.avatar;
+    const kinds = ['人物','动物','花草','山水','星空'];
+    for (let i=1; i<=50; i++) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.setAttribute('aria-label', kinds[Math.floor((i-1)/10)] + '头像 ' + i);
+      button.setAttribute('aria-pressed',String(i === avatar));
+      button.innerHTML = '<img alt="" src="' + avatarURL(i) + '">';
+      button.onclick = () => { $('.avatar-list [aria-pressed="true"]').setAttribute('aria-pressed','false'); avatar=i; button.setAttribute('aria-pressed','true'); };
+      $('.avatar-list').append(button);
+    }
+    $('#back-users').onclick = guarded(admin);
+    $('#user-form').onsubmit = guarded(async () => {
+      const values = Object.fromEntries(new FormData($('#user-form')));
+      await api(item ? 'users/'+item.id : 'users',item ? 'PUT' : 'POST',{...values,avatar});
+      await admin();
+    });
+  }
+
+  async function activate(target, remember) {
+    editor.validate(target);
+    if (source) await editor.flush();
+    if (remember) await MoyeDirectory.preference(user.id,target.mode === 'local' ? {handle:target.handle} : {cloud:true});
+    editor.open(target);
+    source = target;
+    document.body.classList.remove('at-login');
+    renderIdentity();
+    if (panel.open) panel.close();
+  }
+  function storage() {
+    const localMode = source?.mode === 'local';
+    const path = esc(cloudPath());
+    let html = '<section class="storage-choice"><strong>线上云盘目录</strong><code>' + path + '</code><small>按登录账号自动分配</small>' + (localMode ? '<button class="button button-outline" id="use-cloud">切换至线上云盘</button>' : '') + '</section>';
+    html += '<section class="storage-choice"><strong>本地存储目录</strong><small>' + (localMode ? '当前目录：' + esc(source.label) : '打开电脑目录中的 Markdown 文件') + '</small>' + (user ? '<button id="pick-local" class="button button-outline">选择本地目录</button>' + (localMode ? '<button id="reread-local" class="button button-outline">重新读取目录</button>' : '') : '') + '</section><p>' + (user ? '切换后打开目标目录已有的文档，原目录中的文档继续保留。' : '游客模式不支持目录读写。可以在浏览器中编辑和下载文档。') + '</p>';
+    dialog('文档保存目录设置',html);
+    if (!user) return;
+    if ($('#use-cloud')) $('#use-cloud').onclick = guarded(async () => { await editor.flush(); await activate(await cloud(),true); });
+    if ($('#reread-local')) $('#reread-local').onclick = guarded(async () => { await editor.flush(); await activate(await local(source.handle,true),false); });
+    $('#pick-local').onclick = guarded(async () => {
+      if (!window.showDirectoryPicker) throw new Error('本地目录读写需要桌面版 Chrome 或 Edge，并通过 HTTPS 或 localhost 打开墨页。');
+      const dir = await window.showDirectoryPicker({mode:'readwrite', id:'moye-documents'});
+      await editor.flush();
+      await activate(await local(dir,true),true);
+    });
+  }
+  async function signedIn() {
+    let pref;
+    try { pref = await MoyeDirectory.preference(user.id); } catch (_) { /* Cloud works independently of browser directory settings. */ }
+    if (pref?.handle) {
+      try { await activate(await local(pref.handle,false),false); return; }
+      catch (e) {
+        dialog('打开已配置的本地目录','<p>' + esc(pref.handle.name) + '</p><p>' + esc(e.message) + '</p><div class="dialog-buttons"><button id="restore-cloud" class="button button-outline">打开线上云盘</button><button id="restore-local" class="button button-primary">重新授权并读取</button></div>');
+        $('#restore-cloud').onclick = guarded(async () => activate(await cloud(),true));
+        $('#restore-local').onclick = guarded(async () => activate(await local(pref.handle,true),false));
+        return;
+      }
+    }
+    await activate(await cloud(),false);
+  }
+  async function exit() {
+    if (!editor.canLeave()) return;
+    try { await editor.flush(); }
+    catch (e) { if (!confirm(e.message + '\n仍要退出并放弃未保存的更改吗？')) return; }
+    if (user) {
+      try { await api('logout','POST'); } catch (e) { if (e.status !== 401 && e.status !== 403) throw e; }
+    }
+    guestFlag(false);
+    editor.leaving();
+    location.reload();
+  }
+  function guest() {
+    user = source = null;
+    guestFlag(true);
+    document.body.classList.remove('at-login');
+    editor.open(null); renderIdentity();
+  }
+  async function start(callbacks) {
+    editor = callbacks;
+    panel = document.createElement('dialog');
+    panel.className = 'account-panel'; panel.setAttribute('aria-labelledby','account-heading'); document.body.append(panel);
+    panel.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    $('#login-form').onsubmit = guarded(async () => {
+      $('#login-error').textContent = '';
+      const result = await api('login','POST',{account:$('#login-account').value.trim(),password:$('#login-password').value});
+      $('#login-password').value = ''; user = result.user; guestFlag(false); await signedIn();
+    });
+    $('#guest-login').onclick = guarded(async () => { if (user) await api('logout','POST'); guest(); });
+    $('#user-button').onclick = () => setMenu($('#user-menu').hidden);
+    document.addEventListener('click',event => { if (!event.target.closest('.user-controls')) setMenu(false); });
+    document.addEventListener('keydown',event => { if (event.key === 'Escape' && !$('#user-menu').hidden) { setMenu(false); $('#user-button').focus(); } });
+    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#menu-storage':storage,'#storage-settings':storage,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
+    for (const [selector,fn] of Object.entries(actions)) $(selector).onclick = guarded(async () => { setMenu(false); await fn(); });
+    if (guestFlag()) return guest();
+    if (location.protocol !== 'file:') {
+      busy = true;
+      $('#login-form button').disabled = $('#guest-login').disabled = true;
+      try { user = (await api('session')).user; if (user) await signedIn(); }
+      catch (e) { error(e); }
+      finally { busy = false; $('#login-form button').disabled = $('#guest-login').disabled = false; }
+    }
+  }
+  window.MoyeAccount = {start};
+})();

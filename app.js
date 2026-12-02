@@ -1,0 +1,1155 @@
+(function () {
+  'use strict';
+
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+  const STORAGE_KEY = 'moye.workspace.v1';
+  const DEFAULT_FOLDER_ID = 'default';
+  const MAX_FILE_SIZE = 8 * 1024 * 1024;
+  const icons = {
+    edit: '<path d="M12 20H4V4h10M15 4l5 5M9 15l1-5L18 2l4 4-8 8z"/>',
+    code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
+    convert: '<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/>',
+    download: '<path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3h.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',
+    moon: '<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
+    folder: '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3"/>',
+    'folder-plus': '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3M12 11v6m-3-3h6"/>',
+    'folder-move': '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3M8 14h8m-3-3 3 3-3 3"/>',
+    chevron: '<path d="m9 5 7 7-7 7"/>',
+    file: '<path d="M13 3H5v18h14V9zM13 3v6h6M8 13h8m-8 4h6"/>',
+    export: '<path d="M13 4H4v16h16v-9M12 12l9-9m-7 0h7v7"/>',
+    undo: '<path d="M8 5 3 10l5 5m-5-5h11a6 6 0 0 1 0 12" transform="translate(0 -2)"/>',
+    redo: '<path d="m16 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12" transform="translate(0 -2)"/>',
+    quote: '<path d="M4 6h6v7H5c0 3 2 4 4 5M14 6h6v7h-5c0 3 2 4 4 5"/>',
+    list: '<path d="M9 6h12M9 12h12M9 18h12M3 6h.01M3 12h.01M3 18h.01"/>',
+    ordered: '<path d="M10 6h11M10 12h11M10 18h11M3 3h1v6M3 9h3M3 14c3-3 4 1 1 3l-1 2h3"/>',
+    check: '<rect x="3" y="5" width="14" height="15" rx="2"/><path d="m7 10 4 4L21 4"/>',
+    link: '<path d="m10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(2 1) scale(.9)"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',
+    table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+    minus: '<path d="M4 12h16"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+    expand: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
+    copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v12h5"/>',
+    shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-6"/>',
+    arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
+    trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>'
+  };
+  function icon(name) {
+    return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">' + (icons[name] || icons.file) + '</svg>';
+  }
+  function fillIcons(root = document) {
+    root.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
+  }
+  fillIcons();
+
+  const welcome = '# 给想法，一个安静的地方。\n\n欢迎来到 **墨页**，你的本地 Markdown 工作空间。\n\n把注意力留给文字，编辑、预览与格式转换，\n都可以在这里轻松完成。\n\n> 不必等待灵感到来，先写下第一句话。\n\n## 从这里开始\n\n- **自由书写**：左侧编辑，右侧即时看到排版\n- **双向转换**：Markdown 与 HTML，随心切换\n- **安心保存**：浏览器自动存草稿，也可下载到本地\n\n## 让内容，井然有序\n\n用一点简单的语法，表达更清晰的想法。\n\n```javascript\nconst idea = "从一个小小的想法开始";\n\nfunction write(idea) {\n  return `让 ${idea} 成为可能。`;\n}\n```\n\n### 今天的小计划\n\n- [x] 找到一个喜欢的编辑器\n- [ ] 写下新的想法\n- [ ] 把文档分享给朋友\n\n## 一份简单的语法清单\n\n| 想要的格式 | 写法 |\n| --- | --- |\n| 加粗 | `**重点内容**` |\n| 引用 | `> 一段引文` |\n| 链接 | `[链接文字](网址)` |\n\n---\n\n所有编辑和转换均在本机完成。你也可以直接拖入 `.md` 或 `.html` 文件。\n';
+  const exampleHTML = '<article>\n  <h1>把想法写下来</h1>\n  <p>欢迎使用 <strong>墨页</strong>，让内容自由流动。</p>\n  <blockquote><p>好的文字，从记录开始。</p></blockquote>\n  <h2>今天的计划</h2>\n  <ul>\n    <li><input type="checkbox" checked> 记录灵感</li>\n    <li><input type="checkbox"> 完成第一篇文档</li>\n  </ul>\n  <table>\n    <thead><tr><th>格式</th><th>支持</th></tr></thead>\n    <tbody><tr><td>表格</td><td>是</td></tr></tbody>\n  </table>\n  <pre><code class="language-javascript">console.log("Hello, Markdown!");</code></pre>\n</article>';
+  let state;
+  let destination = null;
+  let writing = null;
+  let lastWritten = null;
+  let editor;
+  let sourceEditor;
+  let htmlInput;
+  let markdownOutput;
+  let currentView = 'editor';
+  let outputView = 'preview';
+  let htmlResult = '';
+  let saveTimer;
+  let renderTimer;
+  let convertTimer;
+  let toastTimer;
+  let storageBlocked = false;
+  let knownStorageValue = null;
+  let dirty = false;
+  let conversionDirty = false;
+  let syncScroll = true;
+  let isSwitching = false;
+  let importedHTMLName = '';
+
+  function uid() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2); }
+  function newRecord(title, content, folderId = DEFAULT_FOLDER_ID) { return { id: uid(), title, content, folderId, updatedAt: Date.now() }; }
+  function activeDoc() { return state.documents.find((doc) => doc.id === state.activeId); }
+  function activeFolder() { return state.folders.find((folder) => folder.id === state.activeFolderId); }
+  function folderDocuments(id) { return state.documents.filter((doc) => doc.folderId === id); }
+  function expandFolder(id) { state.collapsedFolderIds = state.collapsedFolderIds.filter((item) => item !== id); }
+  function escapeHTML(value) { return String(value).replace(/[&<>"']/g, (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s])); }
+  function toast(message, error = false) {
+    clearTimeout(toastTimer);
+    $('#toast').textContent = message;
+    $('#toast').classList.toggle('error', error);
+    $('#toast').hidden = false;
+    toastTimer = setTimeout(() => { $('#toast').hidden = true; }, error ? 6500 : 2800);
+  }
+  function loadState(target) {
+    try {
+      const saved = target ? (target.workspace && JSON.stringify(target.workspace)) : localStorage.getItem(STORAGE_KEY);
+      if (!target) knownStorageValue = saved;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.version !== 1 || !Array.isArray(parsed.documents) || !parsed.documents.every((doc) => typeof doc.id === 'string' && typeof doc.title === 'string' && typeof doc.content === 'string')) throw new Error('Invalid workspace');
+        // Extend the existing storage in place so earlier drafts keep their IDs,
+        // names, text and order. A missing folder reference goes to the default.
+        if (!Object.hasOwn(parsed, 'folders')) parsed.folders = [{ id: DEFAULT_FOLDER_ID, name: '默认目录' }];
+        if (!Array.isArray(parsed.folders) || !parsed.folders.every((folder) => typeof folder.id === 'string' && folder.id && typeof folder.name === 'string' && folder.name.trim()) || new Set(parsed.folders.map((folder) => folder.id)).size !== parsed.folders.length) throw new Error('Invalid folders');
+        parsed.documents.forEach((doc) => {
+          if (!parsed.folders.some((folder) => folder.id === doc.folderId)) {
+            if (!parsed.folders.some((folder) => folder.id === DEFAULT_FOLDER_ID)) parsed.folders.unshift({ id: DEFAULT_FOLDER_ID, name: '默认目录' });
+            doc.folderId = DEFAULT_FOLDER_ID;
+          }
+        });
+        const selected = parsed.documents.find((doc) => doc.id === parsed.activeId);
+        parsed.activeFolderId = selected ? selected.folderId : parsed.folders.some((folder) => folder.id === parsed.activeFolderId) ? parsed.activeFolderId : (parsed.folders[0]?.id || null);
+        parsed.activeId = selected?.id || parsed.documents.find((doc) => doc.folderId === parsed.activeFolderId)?.id || null;
+        parsed.collapsedFolderIds = Array.isArray(parsed.collapsedFolderIds) ? parsed.collapsedFolderIds.filter((id) => parsed.folders.some((folder) => folder.id === id)) : [];
+        return parsed;
+      }
+    } catch (error) {
+      if (target) throw new Error('目录索引无法读取，请检查保存目录。');
+      storageBlocked = true;
+      setTimeout(() => toast('无法读取浏览器草稿。原有数据未被覆盖，请将编辑内容下载保存。', true), 500);
+    }
+    if (target) return {version:1, activeId:null, documents:[], theme:'light', folders:[{id:DEFAULT_FOLDER_ID,name:'默认目录'}], activeFolderId:DEFAULT_FOLDER_ID, collapsedFolderIds:[]};
+    const doc = newRecord('欢迎使用墨页', welcome);
+    return { version: 1, activeId: doc.id, documents: [doc], theme: 'light', folders: [{ id: DEFAULT_FOLDER_ID, name: '默认目录' }], activeFolderId: DEFAULT_FOLDER_ID, collapsedFolderIds: [] };
+  }
+  function setSaveStatus(text, error = false) {
+    $('#save-status').textContent = text;
+    $('#save-status').classList.toggle('save-error', error);
+  }
+  async function flushDirectory() {
+    clearTimeout(saveTimer);
+    if (writing) return writing;
+    const save = async () => {
+      while (true) {
+        const serialized = JSON.stringify(state);
+        if (serialized === lastWritten) break;
+        dirty = true;
+        setSaveStatus('正在保存…');
+        await destination.save(JSON.parse(serialized));
+        lastWritten = serialized;
+      }
+      dirty = false;
+      setSaveStatus(destination.mode === 'cloud' ? '已保存到线上云盘' : '已保存到本地目录');
+      $('#retry-save').hidden = true;
+    };
+    writing = save().catch(error => {
+      dirty = true;
+      setSaveStatus(error.message, true);
+      $('#retry-save').hidden = false;
+      if (!activeDoc()) toast(error.message, true);
+      throw error;
+    }).finally(() => { writing = null; });
+    return writing;
+  }
+  function persist() {
+    clearTimeout(saveTimer);
+    if (destination) {
+      flushDirectory().catch(() => {});
+      return !dirty;
+    }
+    try {
+      if (storageBlocked) throw new Error('Storage unavailable');
+      if (localStorage.getItem(STORAGE_KEY) !== knownStorageValue) {
+        storageBlocked = true;
+        toast('另一窗口已更新草稿。为保留两边的内容，当前窗口暂停自动保存，请先下载文档再刷新。', true);
+        throw new Error('Workspace changed in another window');
+      }
+      const serialized = JSON.stringify(state);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      knownStorageValue = serialized;
+      dirty = false;
+      setSaveStatus('已自动保存到浏览器');
+      return true;
+    } catch (error) {
+      dirty = true;
+      setSaveStatus('浏览器保存失败，请下载文件', true);
+      return false;
+    }
+  }
+  function scheduleSave() {
+    dirty = true;
+    setSaveStatus('正在保存…');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(persist, 650);
+  }
+  function updateDocumentList() {
+    const list = $('#document-list');
+    list.replaceChildren();
+    state.folders.forEach((folder) => {
+      const section = document.createElement('section');
+      section.className = 'folder-section';
+      section.dataset.folderId = folder.id;
+      const header = document.createElement('div');
+      header.className = 'folder-row' + (folder.id === state.activeFolderId ? ' selected' : '');
+      const collapsed = state.collapsedFolderIds.includes(folder.id);
+      const open = document.createElement('button');
+      open.className = 'folder-open';
+      open.setAttribute('aria-label', '打开目录：' + folder.name);
+      open.setAttribute('aria-expanded', String(!collapsed));
+      open.title = folder.name;
+      open.innerHTML = icon('chevron') + icon('folder') + '<span class="folder-name"></span><span class="folder-count"></span>';
+      open.querySelector('.folder-name').textContent = folder.name;
+      const documents = folderDocuments(folder.id);
+      open.querySelector('.folder-count').textContent = documents.length;
+      open.addEventListener('click', () => {
+        if (folder.id === state.activeFolderId) {
+          if (collapsed) expandFolder(folder.id);
+          else state.collapsedFolderIds.push(folder.id);
+          updateDocumentList(); persist();
+        } else selectFolder(folder.id);
+      });
+      const rename = document.createElement('button');
+      rename.className = 'folder-action icon-button';
+      rename.setAttribute('aria-label', '重命名目录：' + folder.name);
+      rename.title = '重命名目录'; rename.innerHTML = icon('edit');
+      rename.addEventListener('click', () => showFolderForm(folder.id));
+      const remove = document.createElement('button');
+      remove.className = 'folder-action folder-delete icon-button';
+      remove.setAttribute('aria-label', '删除目录：' + folder.name);
+      remove.title = '删除目录'; remove.innerHTML = icon('trash');
+      remove.addEventListener('click', () => confirmDeleteFolder(folder.id));
+      header.append(open, rename, remove);
+      const children = document.createElement('div');
+      children.className = 'folder-documents'; children.hidden = collapsed;
+      documents.forEach((doc) => children.append(documentRow(doc)));
+      if (!documents.length) { const empty = document.createElement('p'); empty.className = 'folder-empty-note'; empty.textContent = '暂无文档'; children.append(empty); }
+      section.append(header, children); list.append(section);
+    });
+    if (!state.folders.length) {
+      const empty = document.createElement('p'); empty.className = 'folder-empty-note'; empty.textContent = '还没有目录，点击上方新增目录。'; list.append(empty);
+    }
+    updateDocumentLocation();
+  }
+  function documentRow(doc) {
+      const row = document.createElement('div');
+      row.className = 'document-row' + (doc.id === state.activeId ? ' current' : '');
+      row.dataset.documentId = doc.id;
+      const open = document.createElement('button');
+      open.className = 'document-open';
+      open.title = doc.title + '.md';
+      if (doc.id === state.activeId) open.setAttribute('aria-current', 'page');
+      open.innerHTML = icon('file') + '<span class="document-name"></span>';
+      open.querySelector('span').textContent = doc.title;
+      open.addEventListener('click', () => selectDocument(doc.id));
+      const move = document.createElement('button');
+      move.className = 'document-move icon-button';
+      move.title = '移至其它目录';
+      move.setAttribute('aria-label', '移动文档：' + doc.title);
+      move.innerHTML = icon('folder-move');
+      move.addEventListener('click', () => showMoveDocument(doc.id));
+      const remove = document.createElement('button');
+      remove.className = 'document-delete icon-button';
+      remove.title = '删除文档';
+      remove.setAttribute('aria-label', '删除文档：' + doc.title);
+      remove.innerHTML = icon('trash');
+      remove.addEventListener('click', () => confirmDelete(doc.id));
+      row.append(open, move, remove);
+      return row;
+  }
+  function updateDocumentLocation() {
+    const doc = activeDoc();
+    const folder = state.folders.find((item) => item.id === (doc ? doc.folderId : state.activeFolderId));
+    $('#document-folder').textContent = folder ? folder.name : '';
+    $('#document-folder').title = folder ? '所在目录：' + folder.name : '';
+    $('#editor-view').classList.toggle('no-document', !doc);
+    $('#empty-folder-title').textContent = folder ? '这个目录还没有文档' : '从一个目录开始';
+    $('#empty-folder-description').textContent = folder ? '在「' + folder.name + '」中新建文档，或将其它文档移入此目录。' : '点击左侧「新增目录」，开始整理你的文字。';
+  }
+  function selectFolder(id) {
+    if (!state.folders.some((folder) => folder.id === id)) return;
+    state.activeFolderId = id;
+    expandFolder(id);
+    const doc = folderDocuments(id)[0];
+    if (doc) selectDocument(doc.id);
+    else showEmptyFolder(id);
+  }
+  function showEmptyFolder(id) {
+    clearTimeout(renderTimer);
+    state.activeFolderId = id;
+    state.activeId = null;
+    isSwitching = true; editor.cm.setValue(''); editor.cm.clearHistory(); isSwitching = false;
+    $('#document-title').value = '';
+    setView('editor');
+    updateDocumentList(); renderMarkdown(); persist();
+    document.title = (activeFolder()?.name || '我的文档') + ' · 墨页';
+  }
+  function selectDocument(id) {
+    const doc = state.documents.find((item) => item.id === id);
+    if (!doc) return;
+    clearTimeout(renderTimer);
+    state.activeId = id;
+    state.activeFolderId = doc.folderId;
+    expandFolder(doc.folderId);
+    isSwitching = true;
+    editor.cm.setValue(doc.content);
+    editor.cm.clearHistory();
+    editor.cm.setCursor(0, 0);
+    $('#document-title').value = doc.title;
+    isSwitching = false;
+    setView('editor');
+    updateDocumentList();
+    renderMarkdown();
+    persist();
+    document.title = doc.title + ' · 墨页';
+    setLibraryOpen(false);
+  }
+  function createDocument(content = '', title) {
+    if (!title) {
+      let n = 1;
+      title = '未命名文档';
+      while (state.documents.some((doc) => doc.title === title)) title = '未命名文档 ' + (++n);
+    }
+    if (!activeFolder()) {
+      if (!state.folders.length) state.folders.push({ id: DEFAULT_FOLDER_ID, name: '默认目录' });
+      state.activeFolderId = state.folders[0].id;
+    }
+    const doc = newRecord(title, content, state.activeFolderId);
+    state.documents.unshift(doc);
+    selectDocument(doc.id);
+    editor.cm.focus();
+  }
+  function renameDocument() {
+    if (!activeDoc()) return;
+    const title = $('#document-title').value.trim().replace(/\.(md|markdown)$/i, '') || '未命名文档';
+    $('#document-title').value = title;
+    activeDoc().title = title;
+    activeDoc().updatedAt = Date.now();
+    document.title = title + ' · 墨页';
+    // A blur caused by clicking a folder must not replace that button before
+    // its click is delivered. Renaming only changes the existing row's labels.
+    const row = $$('.document-row').find((item) => item.dataset.documentId === state.activeId);
+    if (row) {
+      row.querySelector('.document-name').textContent = title;
+      row.querySelector('.document-open').title = title + '.md';
+      row.querySelector('.document-move').setAttribute('aria-label', '移动文档：' + title);
+      row.querySelector('.document-delete').setAttribute('aria-label', '删除文档：' + title);
+    }
+    scheduleSave();
+  }
+
+  // Editor.md 1.5 bundles an obsolete parser API. Keep its editing engine,
+  // but synchronize text only; all rendering goes through current Marked + DOMPurify.
+  // Disable its preview key maps so no alternate unsanitized rendering path exists.
+  function makeEditor() {
+    editormd.fn.save = function () { this.cm.save(); return this; };
+    editormd.fn.registerKeyMaps = function () { return this; };
+    editor = editormd('markdown-editor', {
+      width: '100%', height: '100%', path: 'vendor/editormd/lib/',
+      autoLoadModules: false, toolbar: false, watch: false, syncScrolling: false,
+      autoFocus: false, markdown: activeDoc()?.content || '', htmlDecode: false,
+      searchReplace: false, codeFold: false, fontSize: '12px', tabSize: 2,
+      indentUnit: 2, indentWithTabs: false, matchWordHighlight: false,
+      placeholder: '从这里，写下你的第一个想法…'
+    });
+    editor.cm.getInputField().setAttribute('aria-label', 'Markdown 编辑区');
+    // Capture before CodeMirror's legacy textarea paste handler discards HTML.
+    editor.cm.getWrapperElement().addEventListener('paste', pasteTable, true);
+    editor.cm.on('change', () => {
+      if (isSwitching || !activeDoc()) return;
+      activeDoc().content = editor.cm.getValue();
+      activeDoc().updatedAt = Date.now();
+      scheduleSave();
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(renderMarkdown, 150);
+    });
+    editor.cm.on('cursorActivity', () => {
+      const cursor = editor.cm.getCursor();
+      $('#cursor-position').textContent = '行 ' + (cursor.line + 1) + '，列 ' + (cursor.ch + 1);
+    });
+    editor.cm.on('scroll', syncPreview);
+    const keys = {
+      'Cmd-B': () => format('bold'), 'Ctrl-B': () => format('bold'),
+      'Cmd-I': () => format('italic'), 'Ctrl-I': () => format('italic'),
+      'Cmd-K': () => format('link'), 'Ctrl-K': () => format('link'),
+      'Cmd-F': 'find', 'Ctrl-F': 'find',
+      'Shift-Cmd-F': 'replace', 'Shift-Ctrl-F': 'replace',
+      'Cmd-S': saveMarkdown, 'Ctrl-S': saveMarkdown,
+      Enter: 'newlineAndIndentContinueMarkdownList', Tab: (cm) => cm.execCommand('insertSoftTab')
+    };
+    editor.cm.setOption('extraKeys', keys);
+    sourceEditor = CodeMirror.fromTextArea($('#html-output textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, readOnly: true, viewportMargin: 20 });
+    sourceEditor.getInputField().setAttribute('aria-label', 'HTML 转换结果');
+    htmlInput = CodeMirror.fromTextArea($('#html-input textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, tabSize: 2 });
+    markdownOutput = CodeMirror.fromTextArea($('#converted-markdown textarea'), { mode: 'gfm', lineNumbers: true, lineWrapping: true, readOnly: true });
+    htmlInput.getInputField().setAttribute('aria-label', '待转换的 HTML');
+    markdownOutput.getInputField().setAttribute('aria-label', '转换后的 Markdown');
+    htmlInput.on('change', () => {
+      conversionDirty = Boolean(htmlInput.getValue().trim());
+      $('#conversion-status').textContent = '正在转换…';
+      clearTimeout(convertTimer);
+      convertTimer = setTimeout(convertHTML, 180);
+    });
+    new ResizeObserver(() => refreshEditors()).observe($('#workspace'));
+  }
+  function refreshEditors() {
+    requestAnimationFrame(() => {
+      if (currentView === 'html-markdown') {
+        htmlInput.refresh(); markdownOutput.refresh();
+      } else {
+        editor.resize(); editor.cm.refresh();
+        if (outputView === 'source') sourceEditor.refresh();
+      }
+    });
+  }
+  function safeFragment(rawHTML) {
+    const fragment = DOMPurify.sanitize(rawHTML, {
+      USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true,
+      FORBID_TAGS: ['style', 'form', 'iframe', 'object', 'embed', 'audio', 'video', 'source', 'link', 'meta', 'button', 'textarea', 'select'],
+      FORBID_ATTR: ['style', 'srcset', 'autofocus', 'contenteditable', 'name']
+    });
+    fragment.querySelectorAll('input').forEach((el) => {
+      if (el.type !== 'checkbox') el.remove();
+      else { el.disabled = true; el.removeAttribute('id'); }
+    });
+    fragment.querySelectorAll('img').forEach((img) => {
+      const src = img.getAttribute('src') || '';
+      if (/^data:/i.test(src) && !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) img.removeAttribute('src');
+    });
+    fragment.querySelectorAll('a').forEach((a) => {
+      const href = a.getAttribute('href') || '';
+      if (href && !href.startsWith('#')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
+    });
+    return fragment;
+  }
+  function htmlFromFragment(fragment) {
+    const container = document.createElement('template');
+    container.content.append(fragment.cloneNode(true));
+    return container.innerHTML;
+  }
+  function renderMarkdown() {
+    const markdown = editor.cm.getValue();
+    try {
+      const fragment = safeFragment(marked.parse(markdown, { gfm: true, breaks: true }));
+      const slugs = new Map();
+      const anchorMap = new Map();
+      fragment.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((heading, index) => {
+        const slug = heading.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-') || 'section-' + index;
+        const count = slugs.get(slug) || 0;
+        slugs.set(slug, count + 1);
+        const unique = slug + (count ? '-' + count : '');
+        heading.id = 'moye-heading-' + unique;
+        anchorMap.set(unique, heading.id);
+      });
+      fragment.querySelectorAll('a[href^="#"]').forEach((link) => {
+        const hash = link.getAttribute('href').slice(1);
+        let decoded = hash;
+        try { decoded = decodeURIComponent(hash); } catch (ignored) { /* Keep literal malformed anchors. */ }
+        if (anchorMap.has(decoded)) link.setAttribute('href', '#' + anchorMap.get(decoded));
+        else if (Array.from(fragment.querySelectorAll('[id]')).some((el) => el.id === 'user-content-' + decoded)) link.setAttribute('href', '#user-content-' + decoded);
+      });
+      htmlResult = htmlFromFragment(fragment);
+      sourceEditor.setValue(htmlResult);
+      fragment.querySelectorAll('img').forEach((img) => {
+        const src = img.getAttribute('src') || '';
+        if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) return;
+        const placeholder = document.createElement('div');
+        placeholder.className = 'external-image';
+        const label = document.createElement('span');
+        label.textContent = img.alt || '外部图片';
+        placeholder.append(label);
+        if (/^https?:\/\//i.test(src)) {
+          const load = document.createElement('button');
+          load.textContent = '加载外部图片';
+          load.title = '将请求图片所在网站：' + src;
+          load.addEventListener('click', () => { img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
+          placeholder.append(load);
+        } else {
+          const hint = document.createElement('span');
+          hint.textContent = '请通过工具栏导入本地图片';
+          placeholder.append(hint);
+        }
+        img.replaceWith(placeholder);
+      });
+      const preview = $('#markdown-preview');
+      const previousScroll = preview.scrollTop;
+      preview.replaceChildren(fragment);
+      preview.scrollTop = previousScroll;
+      preview.querySelectorAll('pre code').forEach((block) => {
+        const language = (block.className.match(/language-([\w+-]+)/) || [])[1];
+        const mode = { js: 'javascript', javascript: 'javascript', ts: 'text/typescript', typescript: 'text/typescript', json: 'application/json', html: 'htmlmixed', css: 'css', python: 'python', bash: 'shell', sh: 'shell', sql: 'sql' }[language];
+        if (mode && CodeMirror.runMode) CodeMirror.runMode(block.textContent, mode, block);
+      });
+      if (!markdown.trim()) preview.innerHTML = '<div class="preview-empty"><h2>从第一句话开始</h2><p>在编辑区输入 Markdown，预览会出现在这里。</p></div>';
+      const chars = Array.from(markdown).length;
+      $('#character-count').textContent = chars.toLocaleString('zh-CN') + ' 字符';
+      $('#line-count').textContent = editor.cm.lineCount() + ' 行';
+      $('#reading-time').textContent = '约 ' + Math.max(1, Math.ceil(chars / 400)) + ' 分钟阅读';
+    } catch (error) {
+      toast('文档渲染失败，请检查内容或下载原始 Markdown。', true);
+    }
+  }
+  function syncPreview() {
+    if (!syncScroll || currentView === 'html-markdown') return;
+    const info = editor.cm.getScrollInfo();
+    const ratio = info.height > info.clientHeight ? info.top / (info.height - info.clientHeight) : 0;
+    if (outputView === 'source') {
+      const output = sourceEditor.getScrollInfo();
+      sourceEditor.scrollTo(null, ratio * (output.height - output.clientHeight));
+    } else {
+      const preview = $('#markdown-preview');
+      preview.scrollTop = ratio * (preview.scrollHeight - preview.clientHeight);
+    }
+  }
+  function setOutput(view) {
+    outputView = view;
+    $('#preview-tab').setAttribute('aria-selected', String(view === 'preview'));
+    $('#source-tab').setAttribute('aria-selected', String(view === 'source'));
+    $('#markdown-preview').hidden = view !== 'preview';
+    $('#html-output').hidden = view !== 'source';
+    if (view === 'source') sourceEditor.refresh();
+  }
+  function setView(view) {
+    if (view === 'html-markdown') document.body.classList.remove('focus-mode');
+    currentView = view;
+    const converter = view === 'html-markdown';
+    $('#editor-view').classList.toggle('active', !converter);
+    $('#converter-view').classList.toggle('active', converter);
+    const labels = { editor: '文档编辑', 'markdown-html': 'Markdown 转 HTML', 'html-markdown': 'HTML 转 Markdown' };
+    $('#view-title').textContent = labels[view];
+    $$('.nav-item').forEach((button) => {
+      button.classList.toggle('active', button.dataset.view === view);
+      if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    if (!converter) setOutput(view === 'markdown-html' ? 'source' : 'preview');
+    refreshEditors();
+  }
+  function format(type) {
+    if (!activeDoc()) return;
+    const cm = editor.cm;
+    const selected = cm.getSelection();
+    cm.focus();
+    if (type === 'undo' || type === 'redo') { cm[type](); return; }
+    const wraps = { bold: ['**', '**', '重点内容'], italic: ['*', '*', '强调内容'], strike: ['~~', '~~', '删除内容'] };
+    if (wraps[type]) {
+      const [before, after, fallback] = wraps[type];
+      const start = cm.indexFromPos(cm.getCursor('from'));
+      cm.replaceSelection(before + (selected || fallback) + after, 'around');
+      cm.setSelection(cm.posFromIndex(start + before.length), cm.posFromIndex(start + before.length + (selected || fallback).length));
+      return;
+    }
+    const prefixes = { heading: '## ', quote: '> ', list: '- ', ordered: '1. ', task: '- [ ] ' };
+    if (prefixes[type]) {
+      const start = cm.getCursor('from').line;
+      let end = cm.getCursor('to').line;
+      if (end > start && cm.getCursor('to').ch === 0) end--;
+      cm.operation(() => {
+        for (let line = start; line <= end; line++) {
+          if (type === 'heading') cm.replaceRange('## ' + cm.getLine(line).replace(/^#{1,6}\s+/, ''), { line, ch: 0 }, { line, ch: cm.getLine(line).length });
+          else cm.replaceRange(type === 'ordered' ? (line - start + 1) + '. ' : prefixes[type], { line, ch: 0 });
+        }
+      });
+      return;
+    }
+    if (type === 'link' || type === 'image') { showInsertDialog(type, selected); return; }
+    if (type === 'code') {
+      const runs = (selected.match(/`+/g) || []).map((s) => s.length);
+      const fence = '`'.repeat(Math.max(3, 1 + Math.max(0, ...runs)));
+      cm.replaceSelection('\n' + fence + 'javascript\n' + (selected || '// 在这里编写代码') + '\n' + fence + '\n');
+      return;
+    }
+    if (type === 'table') cm.replaceSelection('\n| 标题一 | 标题二 |\n| --- | --- |\n| 内容 | 内容 |\n| 内容 | 内容 |\n');
+    if (type === 'hr') cm.replaceSelection('\n\n---\n\n');
+  }
+  const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', emDelimiter: '*', strongDelimiter: '**' });
+  turndown.use([turndownPluginGfm.strikethrough, turndownPluginGfm.taskListItems]);
+  turndown.addRule('strikethrough', { filter: ['del', 's', 'strike'], replacement: (content) => '~~' + content + '~~' });
+  function isTableHeaderRow(row) {
+    const cells = Array.from(row.cells);
+    if (!cells.length) return false;
+    if (row.parentNode.nodeName === 'THEAD' || cells.every((cell) => cell.nodeName === 'TH')) return true;
+    // Spreadsheet and rich-text exports often use <td> even for headings.
+    // Infer only short, recognizable column labels, keeping other first rows as data.
+    const labels = /^(系统|需求描述|需求|描述|核心业务价值|业务价值|价值|进度|状态|上线时间|时间|日期|名称|姓名|编号|序号|项目|任务|负责人|部门|类别|类型|数量|单价|金额|备注|标题|内容|格式|支持|name|id|description|status|progress|date|time|system|type|owner|quantity|price|amount|notes?)$/i;
+    const text = cells.map((cell) => cell.textContent.replace(/\s+/g, ' ').trim());
+    return cells.every((cell) => cell.rowSpan === 1) && text.every((value) => value.length <= 40) && text.filter((value) => labels.test(value)).length >= Math.min(2, cells.length);
+  }
+  function normalizeConversionTables(holder) {
+    const summary = { expanded: 0, inferredHeaders: 0, retained: 0 };
+    const tables = Array.from(holder.querySelectorAll('table')).filter((table) => !table.parentElement.closest('table'));
+    tables.forEach((table) => {
+      // Markdown cannot represent nested tables. Keep those intact and report it.
+      if (table.querySelector('table')) { summary.retained++; return; }
+      const rows = Array.from(table.rows);
+      if (!rows.length) return;
+      const grid = rows.map(() => []);
+      const groupEnds = [];
+      for (let r = rows.length - 1; r >= 0; r--) {
+        groupEnds[r] = r + 1 < rows.length && rows[r].parentNode === rows[r + 1].parentNode ? groupEnds[r + 1] : r + 1;
+      }
+      let slots = 0;
+      let merged = false;
+      for (let r = 0; r < rows.length; r++) {
+        let column = 0;
+        for (const cell of rows[r].cells) {
+          const width = cell.colSpan;
+          const height = cell.rowSpan === 0 ? groupEnds[r] - r : Math.min(cell.rowSpan, groupEnds[r] - r);
+          // Cap expansion for malformed or excessively large span attributes.
+          if (slots + width * height > 100000) { summary.retained++; return; }
+          while (Array.from({ length: width }, (_, offset) => grid[r][column + offset]).some(Boolean)) column++;
+          for (let dy = 0; dy < height; dy++) {
+            for (let dx = 0; dx < width; dx++) grid[r + dy][column + dx] = cell;
+          }
+          slots += width * height;
+          merged = merged || cell.rowSpan !== 1 || cell.colSpan !== 1;
+          column += width;
+        }
+      }
+      const columns = grid.reduce((width, row) => Math.max(width, row.length), 0);
+      if (!columns) return;
+      if (columns * rows.length > 100000) { summary.retained++; return; }
+      const hasHeader = isTableHeaderRow(rows[0]);
+      const doc = table.ownerDocument;
+      const normalized = doc.createElement('table');
+      const body = doc.createElement('tbody');
+      grid.forEach((cells, r) => {
+        const row = doc.createElement('tr');
+        for (let c = 0; c < columns; c++) {
+          const cell = doc.createElement(hasHeader && r === 0 ? 'th' : 'td');
+          // Repeating content in covered cells retains each row's business context.
+          if (cells[c]) cell.append(...Array.from(cells[c].childNodes, (child) => child.cloneNode(true)));
+          row.append(cell);
+        }
+        if (hasHeader && r === 0) {
+          const head = doc.createElement('thead'); head.append(row); normalized.append(head);
+        } else body.append(row);
+      });
+      normalized.append(body);
+      table.replaceWith(normalized);
+      if (merged) summary.expanded++;
+      if (hasHeader && rows[0].parentNode.nodeName !== 'THEAD' && !Array.from(rows[0].cells).every((cell) => cell.nodeName === 'TH')) summary.inferredHeaders++;
+    });
+    return summary;
+  }
+  function convertHTMLContent(source) {
+    const fragment = safeFragment(source);
+    // All intermediate elements live in an inert document, so pasted images
+    // cannot make network requests during conversion or DOM cloning.
+    const holder = document.implementation.createHTMLDocument('').createElement('div');
+    holder.append(fragment);
+    const hasTable = Boolean(holder.querySelector('table'));
+    const tables = normalizeConversionTables(holder);
+    return { markdown: turndown.turndown(holder), tables, hasTable };
+  }
+  function inCodeContext(cm) {
+    const cursor = cm.getCursor('from');
+    const prefix = cm.getRange({ line: 0, ch: 0 }, cursor);
+    let fence = null;
+    for (const line of prefix.split('\n')) {
+      const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (!match) continue;
+      if (!fence) fence = match[1];
+      else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = null;
+    }
+    const token = cm.getTokenAt(cursor);
+    return Boolean(fence || (token.type && token.type.split(' ').includes('comment')) || /^ {4}|^\t/.test(cm.getLine(cursor.line)));
+  }
+  function tabSeparatedTable(text) {
+    if (!text.includes('\t')) return null;
+    const rows = [];
+    let row = [];
+    let value = '';
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (quoted) {
+        if (char === '"' && text[i + 1] === '"') { value += '"'; i++; }
+        else if (char === '"') quoted = false;
+        else value += char;
+      } else if (char === '"' && value === '') quoted = true;
+      else if (char === '\t') { row.push(value); value = ''; }
+      else if (char === '\n' || char === '\r') {
+        if (char === '\r' && text[i + 1] === '\n') i++;
+        row.push(value); rows.push(row); row = []; value = '';
+      } else value += char;
+    }
+    if (quoted) return null;
+    row.push(value);
+    if (row.length > 1 || value) rows.push(row);
+    if (rows.length < 2 || rows[0].length < 2 || !rows.every((cells) => cells.length === rows[0].length)) return null;
+    const doc = document.implementation.createHTMLDocument('');
+    const table = doc.createElement('table');
+    const body = doc.createElement('tbody');
+    rows.forEach((cells) => {
+      const tr = doc.createElement('tr');
+      cells.forEach((content) => {
+        const td = doc.createElement('td');
+        content.split(/\r\n|\r|\n/).forEach((line, index) => {
+          if (index) td.append(doc.createElement('br'));
+          // Turndown emits literal text-node angle brackets as raw Markdown HTML.
+          // Encode TSV text once more so a cell containing "<b>" stays text.
+          td.append(doc.createTextNode(escapeHTML(line)));
+        });
+        tr.append(td);
+      });
+      body.append(tr);
+    });
+    table.append(body);
+    return table.outerHTML;
+  }
+  function pasteTable(event) {
+    if (!event.clipboardData || inCodeContext(editor.cm)) return;
+    const text = event.clipboardData.getData('text/plain').replace(/\r\n|\r/g, '\n');
+    const html = event.clipboardData.getData('text/html');
+    if (text.length > MAX_FILE_SIZE || html.length > MAX_FILE_SIZE) return;
+    let markdown = '';
+    let converted = false;
+    try {
+      // Prefer genuine Markdown, including intentionally fenced code, over
+      // the HTML flavor supplied by a website's Copy button.
+      const tokens = text ? marked.lexer(text, { gfm: true }) : [];
+      if (tokens.some((token) => token.type === 'table')) markdown = text;
+      else if (tokens.some((token) => token.type === 'code')) return;
+      else if (html && /<table[\s>]/i.test(html)) {
+        const result = convertHTMLContent(html);
+        if (result.hasTable) { markdown = result.markdown; converted = true; }
+      }
+      if (!markdown) {
+        const table = tabSeparatedTable(text);
+        if (table) { markdown = convertHTMLContent(table).markdown; converted = true; }
+      }
+      if (!markdown.trim()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const cm = editor.cm;
+      const content = cm.getValue();
+      const from = cm.indexFromPos(cm.getCursor('from'));
+      const to = cm.indexFromPos(cm.getCursor('to'));
+      const before = content.slice(0, from);
+      const after = content.slice(to);
+      const prefix = before && !/\n[ \t]*\n$/.test(before) ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+      const suffix = after && !/^\n[ \t]*\n/.test(after) ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
+      cm.replaceSelection(prefix + markdown.replace(/^\n+|\n+$/g, '') + suffix, 'end', 'paste');
+      if (currentView === 'editor') setOutput('preview');
+      clearTimeout(renderTimer);
+      renderMarkdown();
+      toast(converted ? '已将表格转换为 Markdown，排版见实时预览' : '已粘贴 Markdown 表格，排版见实时预览');
+    } catch (error) {
+      // Keep the browser's ordinary paste behavior if recognition fails.
+      toast('表格识别失败，将按原始文本粘贴。', true);
+    }
+  }
+  // The original GFM plugin fails on empty tables and leaves headerless tables
+  // as HTML. Spans are expanded before conversion; retain unsupported structures.
+  turndown.addRule('portableTables', {
+    filter: 'table',
+    replacement: (content, table) => {
+      const rows = Array.from(table.rows);
+      if (!rows.length || !rows.some((row) => row.cells.length)) return '';
+      const complex = table.querySelector('table') || Array.from(table.querySelectorAll('td,th')).some((cell) => cell.colSpan > 1 || cell.rowSpan > 1);
+      if (complex) return '\n\n' + table.outerHTML + '\n\n';
+      const width = Math.max(...rows.map((row) => row.cells.length));
+      const lines = rows.map((row) => {
+        const cells = Array.from(row.cells).map((cell) => turndown.turndown(cell).trim().replace(/\|/g, '\\|').replace(/\n+/g, '<br>'));
+        while (cells.length < width) cells.push('');
+        return '| ' + cells.join(' | ') + ' |';
+      });
+      const hasHeader = rows[0].parentNode.nodeName === 'THEAD' || Array.from(rows[0].cells).every((cell) => cell.nodeName === 'TH');
+      if (!hasHeader) lines.unshift('| ' + Array(width).fill(' ').join(' | ') + ' |');
+      lines.splice(1, 0, '| ' + Array(width).fill('---').join(' | ') + ' |');
+      return '\n\n' + lines.join('\n') + '\n\n';
+    }
+  });
+  turndown.addRule('safeFencedCode', {
+    filter: (node) => node.nodeName === 'PRE' && node.firstElementChild && node.firstElementChild.nodeName === 'CODE',
+    replacement: (content, node) => {
+      const code = node.firstElementChild;
+      const lang = (code.className.match(/language-([\w+-]+)/) || [])[1] || '';
+      const text = code.textContent.replace(/\n$/, '');
+      const maxRun = Math.max(0, ...(text.match(/`+/g) || []).map((run) => run.length));
+      const fence = '`'.repeat(Math.max(3, maxRun + 1));
+      return '\n\n' + fence + lang + '\n' + text + '\n' + fence + '\n\n';
+    }
+  });
+  function convertHTML() {
+    clearTimeout(convertTimer);
+    const source = htmlInput.getValue();
+    if (!source.trim()) {
+      markdownOutput.setValue('');
+      $('#conversion-status').textContent = '输入 HTML 后自动转换';
+      updateConverterActions();
+      return '';
+    }
+    try {
+      const result = convertHTMLContent(source);
+      const tables = result.tables;
+      const converted = result.markdown;
+      markdownOutput.setValue(converted);
+      const details = [];
+      if (tables.expanded) details.push('已展开合并单元格');
+      if (tables.inferredHeaders) details.push('已识别首行表头');
+      if (tables.retained) details.push(tables.retained + ' 张嵌套或过大表格保留为 HTML');
+      $('#conversion-status').textContent = converted ? ['已转换', Array.from(converted).length.toLocaleString('zh-CN') + ' 字符', ...details].join(' · ') : '没有可转换的正文内容';
+      updateConverterActions();
+      return converted;
+    } catch (error) {
+      markdownOutput.setValue('');
+      $('#conversion-status').textContent = '转换失败，请检查 HTML 内容';
+      updateConverterActions();
+      toast('HTML 转换失败，请检查输入内容。', true);
+      return '';
+    }
+  }
+  function updateConverterActions() {
+    const empty = !markdownOutput.getValue().trim();
+    ['#copy-markdown', '#download-converted', '#use-converted'].forEach((selector) => { $(selector).disabled = empty; });
+  }
+  function filename(title, extension) {
+    return (title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').slice(0, 100) || '未命名文档') + extension;
+  }
+  function download(content, name, type) {
+    const url = URL.createObjectURL(new Blob([content], { type: type + ';charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = name;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    toast('已发起下载：' + name);
+  }
+  function saveMarkdown() {
+    if (!activeDoc()) { toast('请先新建或打开一份文档。'); return; }
+    if (document.activeElement === $('#document-title')) renameDocument();
+    persist();
+    download(editor.cm.getValue(), filename(activeDoc().title, '.md'), 'text/markdown');
+  }
+  function exportHTML() {
+    if (!activeDoc()) { toast('请先新建或打开一份文档。'); return; }
+    if (document.activeElement === $('#document-title')) renameDocument();
+    clearTimeout(renderTimer);
+    renderMarkdown();
+    const content = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: https: http:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">\n<title>' + escapeHTML(activeDoc().title) + '</title>\n<style>\n' + window.MOYE_EXPORT_CSS + '\nbody{margin:0;background:#fff}main{max-width:860px;margin:0 auto;padding:50px 32px 80px}.markdown-content{overflow-wrap:anywhere}@media(max-width:600px){main{padding:28px 20px}}\n</style>\n</head>\n<body>\n<main class="markdown-content">\n' + htmlResult + '\n</main>\n</body>\n</html>\n';
+    download(content, filename(activeDoc().title, '.html'), 'text/html');
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+      else throw new Error('Use local fallback');
+      toast('已复制到剪贴板');
+    } catch (error) {
+      const input = document.createElement('textarea');
+      input.value = text;
+      input.style.cssText = 'position:fixed;left:-10000px;top:0';
+      document.body.append(input); input.focus(); input.select();
+      let success = false;
+      try { success = document.execCommand('copy'); } catch (ignored) { /* Manual fallback below. */ }
+      input.remove();
+      if (success) toast('已复制到剪贴板');
+      else showDialog('复制内容', '<p class="dialog-body">浏览器限制了剪贴板访问，请选择下面的内容手动复制。</p><textarea class="dialog-input" id="manual-copy" rows="12" readonly></textarea>', () => { $('#manual-copy').value = text; $('#manual-copy').select(); });
+    }
+  }
+  function chooseFile(accept) {
+    const input = $('#file-input');
+    input.accept = accept || '.md,.markdown,.txt,.html,.htm,text/markdown,text/plain,text/html';
+    input.value = '';
+    input.click();
+  }
+  async function importFile(file) {
+    if (!file) return;
+    if (!/\.(md|markdown|txt|html?|htm)$/i.test(file.name)) { toast('请选择 Markdown、TXT 或 HTML 文件。', true); return; }
+    if (file.size > MAX_FILE_SIZE) { toast('文件超过 8 MB，请拆分后导入。', true); return; }
+    try {
+      const text = (await file.text()).replace(/^\uFEFF/, '');
+      const name = file.name.replace(/\.(md|markdown|txt|html?|htm)$/i, '');
+      if (/\.html?$/i.test(file.name)) {
+        importedHTMLName = name;
+        setView('html-markdown');
+        htmlInput.setValue(text);
+        convertHTML();
+        toast('HTML 已导入，可转换后在编辑器中打开');
+      } else {
+        createDocument(text, name);
+        toast('已导入：' + file.name);
+      }
+    } catch (error) { toast('读取文件失败，请重试。', true); }
+  }
+  function showDialog(title, html, setup) {
+    const dialog = $('#app-dialog');
+    if (dialog.open) dialog.close();
+    $('#dialog-title').textContent = title;
+    $('#dialog-content').innerHTML = html;
+    fillIcons($('#dialog-content'));
+    dialog.showModal();
+    if (setup) setup();
+  }
+  function showHelp() {
+    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「打开文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，文档自动保存到「文档保存目录」所示的位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「保存 .md」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p><h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
+  }
+  function showFolderForm(id = null) {
+    const folder = state.folders.find((item) => item.id === id);
+    if (id && !folder) return;
+    showDialog(folder ? '修改目录名称' : '新增目录', '<form id="folder-form"><label class="dialog-label" for="folder-name">目录名称</label><input id="folder-name" class="dialog-input" maxlength="40" autocomplete="off" placeholder="例如：工作文档、个人笔记"><div id="folder-error" class="dialog-error" role="status"></div><div class="dialog-buttons"><button id="cancel-folder" class="button button-outline" type="button">取消</button><button id="save-folder" class="button button-primary" type="submit">' + (folder ? '保存名称' : '新增目录') + '</button></div></form>', () => {
+      $('#folder-name').value = folder ? folder.name : '';
+      $('#cancel-folder').addEventListener('click', () => $('#app-dialog').close());
+      $('#folder-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const name = $('#folder-name').value.trim().normalize('NFC');
+        if (!name || name.length > 40) { $('#folder-error').textContent = '请输入 1～40 个字符的目录名称。'; $('#folder-name').focus(); return; }
+        if (state.folders.some((item) => item.id !== id && item.name.normalize('NFC').toLowerCase() === name.toLowerCase())) { $('#folder-error').textContent = '已存在同名目录，请换一个名称。'; $('#folder-name').focus(); return; }
+        if (folder) {
+          folder.name = name;
+          updateDocumentList(); persist();
+          if (!activeDoc() && state.activeFolderId === id) document.title = name + ' · 墨页';
+        } else {
+          const created = { id: 'folder-' + uid(), name };
+          state.folders.push(created);
+          selectFolder(created.id);
+        }
+        $('#app-dialog').close();
+        toast(folder ? '目录名称已修改' : '已新增目录：' + name);
+      });
+      $('#folder-name').focus(); $('#folder-name').select();
+    });
+  }
+  function confirmDeleteFolder(id) {
+    const folder = state.folders.find((item) => item.id === id);
+    if (!folder) return;
+    const count = folderDocuments(id).length;
+    if (count) {
+      showDialog('目录中还有文档', '<div class="dialog-body"><p>「<strong>' + escapeHTML(folder.name) + '</strong>」中有 ' + count + ' 份文档，暂时不能删除。请先将文档移至其它目录，或删除目录内的文档。</p></div><div class="dialog-buttons"><button id="folder-delete-blocked" class="button button-primary">知道了</button></div>', () => $('#folder-delete-blocked').addEventListener('click', () => $('#app-dialog').close()));
+      return;
+    }
+    showDialog('删除这个空目录？', '<div class="dialog-body"><p>将删除空目录「<strong>' + escapeHTML(folder.name) + '</strong>」。</p></div><div class="dialog-buttons"><button id="cancel-delete-folder" class="button button-outline">保留目录</button><button id="confirm-delete-folder" class="button button-primary">删除目录</button></div>', () => {
+      $('#cancel-delete-folder').addEventListener('click', () => $('#app-dialog').close());
+      $('#confirm-delete-folder').addEventListener('click', () => {
+        if (folderDocuments(id).length) { confirmDeleteFolder(id); return; }
+        state.folders = state.folders.filter((item) => item.id !== id);
+        state.collapsedFolderIds = state.collapsedFolderIds.filter((item) => item !== id);
+        $('#app-dialog').close();
+        if (state.activeFolderId === id) {
+          if (state.folders.length) selectFolder(state.folders[0].id);
+          else showEmptyFolder(null);
+        } else { updateDocumentList(); persist(); }
+        toast('空目录已删除');
+      });
+      $('#cancel-delete-folder').focus();
+    });
+  }
+  function showMoveDocument(id) {
+    const doc = state.documents.find((item) => item.id === id);
+    if (!doc) return;
+    const current = state.folders.find((folder) => folder.id === doc.folderId);
+    showDialog('移至其它目录', '<div class="dialog-body"><p>文档：<strong>' + escapeHTML(doc.title) + '</strong><br>当前目录：' + escapeHTML(current?.name || '') + '</p></div><form id="move-form"><fieldset class="move-folder-fieldset"><legend>选择目标目录</legend><div id="move-folder-options" class="move-folder-options"></div></fieldset><p id="move-folder-hint" class="dialog-body"></p><div class="dialog-buttons"><button type="button" id="cancel-move" class="button button-outline">取消</button><button type="submit" id="confirm-move" class="button button-primary" disabled>确认移动</button></div></form>', () => {
+      state.folders.forEach((folder) => {
+        const label = document.createElement('label');
+        label.className = 'move-folder-option' + (folder.id === doc.folderId ? ' current-folder' : '');
+        const input = document.createElement('input');
+        input.type = 'radio'; input.name = 'target-folder'; input.value = folder.id;
+        input.disabled = folder.id === doc.folderId;
+        const symbol = document.createElement('span'); symbol.innerHTML = icon('folder');
+        const name = document.createElement('span'); name.className = 'move-folder-name'; name.textContent = folder.name;
+        const count = document.createElement('small'); count.textContent = folder.id === doc.folderId ? '当前目录' : folderDocuments(folder.id).length + ' 份文档';
+        input.addEventListener('change', () => { $('#confirm-move').disabled = false; });
+        label.append(input, symbol, name, count);
+        $('#move-folder-options').append(label);
+      });
+      $('#move-folder-hint').textContent = state.folders.length < 2 ? '还没有其它目录，请先在「我的文档」中新增目录。' : '移动后保留文档名称与内容。';
+      $('#cancel-move').addEventListener('click', () => $('#app-dialog').close());
+      $('#move-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const id = $('#move-form input[name="target-folder"]:checked')?.value;
+        const target = state.folders.find((folder) => folder.id === id);
+        if (!target || target.id === doc.folderId) return;
+        doc.folderId = target.id;
+        expandFolder(target.id);
+        if (doc.id === state.activeId) state.activeFolderId = target.id;
+        updateDocumentList(); persist();
+        $('#app-dialog').close();
+        toast('文档已移至「' + target.name + '」');
+      });
+    });
+  }
+  function setLibraryOpen(open) {
+    document.body.classList.toggle('library-open', open);
+    $('#mobile-library-button').setAttribute('aria-expanded', String(open));
+    $('#library-backdrop').hidden = !open;
+    if (open) $('#close-library').focus();
+  }
+  function showInsertDialog(type, selection) {
+    const isImage = type === 'image';
+    const bookmark = editor.cm.getCursor('from');
+    const end = editor.cm.getCursor('to');
+    showDialog(isImage ? '插入图片' : '插入链接', '<form id="insert-form"><label class="dialog-label" for="insert-text">' + (isImage ? '图片说明' : '链接文字') + '</label><input class="dialog-input" id="insert-text" maxlength="300"><label class="dialog-label" for="insert-url">' + (isImage ? '图片网址（http / https）' : '链接地址（http / https / mailto / #锚点）') + '</label><input class="dialog-input" id="insert-url" placeholder="https://" autocomplete="off"><div class="dialog-error" id="insert-error" role="status"></div><div class="dialog-buttons">' + (isImage ? '<button class="button button-outline" type="button" id="local-image"><span data-icon="upload"></span>从本地选择图片</button>' : '') + '<button class="button button-primary" type="submit">插入' + (isImage ? '图片' : '链接') + '</button></div></form>', () => {
+      $('#insert-text').value = selection || (isImage ? '图片说明' : '链接文字');
+      $('#insert-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const url = $('#insert-url').value.trim();
+        const valid = isImage ? /^https?:\/\/\S+$/i.test(url) : /^(https?:\/\/\S+|mailto:[^\s]+|#[^\s]*)$/i.test(url);
+        if (!valid) { $('#insert-error').textContent = '请输入有效且受支持的地址。'; $('#insert-url').focus(); return; }
+        const text = ($('#insert-text').value || (isImage ? '图片' : url)).replace(/[\[\]\\]/g, '\\$&');
+        editor.cm.replaceRange((isImage ? '!' : '') + '[' + text + '](' + url.replace(/[()<>'"\\]/g, (s) => '%' + s.charCodeAt(0).toString(16)) + ')', bookmark, end);
+        $('#app-dialog').close(); editor.cm.focus();
+      });
+      if (isImage) $('#local-image').addEventListener('click', () => { $('#app-dialog').close(); $('#image-input').value = ''; $('#image-input').click(); });
+      $('#insert-url').focus();
+    });
+  }
+  function confirmDelete(id) {
+    const doc = state.documents.find((item) => item.id === id);
+    showDialog('删除这份文档？', '<div class="dialog-body"><p>将从当前保存位置删除「<strong>' + escapeHTML(doc.title) + '</strong>」。已下载的文件不受影响。</p></div><div class="dialog-buttons"><button class="button button-outline" id="cancel-delete">保留文档</button><button class="button button-primary" id="confirm-delete">删除文档</button></div>', () => {
+      $('#cancel-delete').addEventListener('click', () => $('#app-dialog').close());
+      $('#confirm-delete').addEventListener('click', () => {
+        state.documents = state.documents.filter((item) => item.id !== id);
+        $('#app-dialog').close();
+        if (state.activeId === id) {
+          const next = folderDocuments(state.activeFolderId)[0];
+          if (next) selectDocument(next.id);
+          else showEmptyFolder(state.activeFolderId);
+        }
+        else { updateDocumentList(); persist(); }
+        toast('文档已删除');
+      });
+      $('#cancel-delete').focus();
+    });
+  }
+  function applyTheme() {
+    const dark = state.theme === 'dark';
+    document.body.classList.toggle('dark', dark);
+    $('#theme-button').innerHTML = icon(dark ? 'sun' : 'moon');
+    $('#theme-button').setAttribute('aria-label', dark ? '切换浅色外观' : '切换深色外观');
+    $('#theme-button').title = dark ? '切换浅色外观' : '切换深色外观';
+  }
+  function bindEvents() {
+    $$('.nav-item').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
+    $('.sidebar .brand').addEventListener('click', (event) => { event.preventDefault(); setView('editor'); });
+    ['#new-document', '#sidebar-new', '#empty-new-document'].forEach((selector) => $(selector).addEventListener('click', () => createDocument()));
+    $('#new-folder').addEventListener('click', () => showFolderForm());
+    $('#move-document').addEventListener('click', () => { if (activeDoc()) showMoveDocument(activeDoc().id); });
+    $('#mobile-library-button').addEventListener('click', () => setLibraryOpen(!document.body.classList.contains('library-open')));
+    ['#close-library', '#library-backdrop'].forEach((selector) => $(selector).addEventListener('click', () => setLibraryOpen(false)));
+    ['#open-file', '#sidebar-import'].forEach((selector) => $(selector).addEventListener('click', () => chooseFile()));
+    $('#converter-open').addEventListener('click', () => chooseFile('.html,.htm,text/html'));
+    $('#file-input').addEventListener('change', (event) => importFile(event.target.files[0]));
+    $('#document-title').addEventListener('change', renameDocument);
+    $('#document-title').addEventListener('keydown', (event) => { if (event.key === 'Enter') { renameDocument(); editor.cm.focus(); } });
+    $('#save-markdown').addEventListener('click', saveMarkdown);
+    $('#retry-save').addEventListener('click', persist);
+    $('#export-html').addEventListener('click', exportHTML);
+    $$('.format-toolbar [data-format]').forEach((button) => {
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+      button.addEventListener('click', () => format(button.dataset.format));
+    });
+    $('#preview-tab').addEventListener('click', () => setOutput('preview'));
+    $('#source-tab').addEventListener('click', () => setOutput('source'));
+    $('.preview-tabs').addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 'preview' : event.key === 'End' ? 'source' : (outputView === 'preview' ? 'source' : 'preview');
+      setOutput(next); $(next === 'preview' ? '#preview-tab' : '#source-tab').focus();
+    });
+    $('#copy-output').addEventListener('click', () => { renderMarkdown(); copyText(htmlResult); });
+    $('#sync-button').addEventListener('click', () => { syncScroll = !syncScroll; $('#sync-button').setAttribute('aria-pressed', String(syncScroll)); toast(syncScroll ? '已开启编辑区到预览区的同步滚动' : '已关闭同步滚动'); });
+    $('#focus-button').addEventListener('click', () => { const enabled = document.body.classList.toggle('focus-mode'); $('#focus-button').setAttribute('aria-pressed', String(enabled)); refreshEditors(); });
+    $('#find-button').addEventListener('click', () => { editor.cm.focus(); editor.cm.execCommand('find'); });
+    $('#help-button').addEventListener('click', showHelp);
+    $('#theme-button').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persist(); });
+    $('#close-dialog').addEventListener('click', () => $('#app-dialog').close());
+    $('#app-dialog').addEventListener('click', (event) => { if (event.target === $('#app-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
+    $('#html-example').addEventListener('click', () => { importedHTMLName = ''; htmlInput.setValue(exampleHTML); convertHTML(); conversionDirty = false; });
+    $('#clear-html').addEventListener('click', () => {
+      if (!htmlInput.getValue()) return;
+      showDialog('清空 HTML 输入？', '<div class="dialog-body"><p>当前转换区的输入和结果将被清空，文档编辑区不受影响。</p></div><div class="dialog-buttons"><button id="cancel-clear" class="button button-outline">保留内容</button><button id="confirm-clear" class="button button-primary">清空</button></div>', () => {
+        $('#cancel-clear').addEventListener('click', () => $('#app-dialog').close());
+        $('#confirm-clear').addEventListener('click', () => { importedHTMLName = ''; htmlInput.setValue(''); convertHTML(); $('#app-dialog').close(); htmlInput.focus(); });
+      });
+    });
+    $('#convert-html').addEventListener('click', convertHTML);
+    $('#copy-markdown').addEventListener('click', () => copyText(convertHTML()));
+    $('#download-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim()) { download(result, filename(importedHTMLName || '转换后的文档', '.md'), 'text/markdown'); conversionDirty = false; } });
+    $('#use-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim()) { createDocument(result, importedHTMLName || 'HTML 转换文档'); conversionDirty = false; toast('已作为新文档打开'); } });
+    $('#image-input').addEventListener('change', (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || file.size > 2 * 1024 * 1024) { toast('请选择 2 MB 以内的 PNG、JPEG、GIF 或 WebP 图片。', true); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const alt = file.name.replace(/[\[\]\\]/g, '\\$&');
+        editor.cm.replaceSelection('![' + alt + '](' + reader.result + ')\n');
+        toast('本地图片已嵌入文档，请留意浏览器草稿空间');
+      };
+      reader.onerror = () => toast('读取图片失败，请重试。', true);
+      reader.readAsDataURL(file);
+    });
+    document.addEventListener('keydown', (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented && !$('#app-dialog').open) {
+        event.preventDefault();
+        if (currentView === 'html-markdown') { const result = convertHTML(); if (result.trim()) { download(result, filename(importedHTMLName || '转换后的文档', '.md'), 'text/markdown'); conversionDirty = false; } }
+        else saveMarkdown();
+      }
+      if (event.key === 'Escape' && document.body.classList.contains('focus-mode')) { document.body.classList.remove('focus-mode'); $('#focus-button').setAttribute('aria-pressed', 'false'); refreshEditors(); }
+      if (event.key === 'Escape' && !$('#app-dialog').open && document.body.classList.contains('library-open')) { setLibraryOpen(false); $('#mobile-library-button').focus(); }
+    });
+    let dragDepth = 0;
+    document.addEventListener('dragenter', (event) => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); dragDepth++; document.body.classList.add('drag-active'); } });
+    document.addEventListener('dragover', (event) => { if (Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault(); });
+    document.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('drag-active'); });
+    document.addEventListener('drop', (event) => {
+      dragDepth = 0; document.body.classList.remove('drag-active');
+      if (event.dataTransfer.files.length) { event.preventDefault(); importFile(event.dataTransfer.files[0]); if (event.dataTransfer.files.length > 1) toast('每次导入一个文件，已读取第一个文件。'); }
+    });
+    $('#markdown-preview').addEventListener('click', (event) => {
+      const link = event.target.closest('a');
+      if (link && (link.getAttribute('href') || '').startsWith('#')) {
+        event.preventDefault();
+        const id = link.getAttribute('href').slice(1);
+        const target = Array.from($('#markdown-preview').querySelectorAll('[id]')).find((el) => el.id === id || el.id === 'user-content-' + id);
+        if (target) target.scrollIntoView({ block: 'start' });
+      }
+    });
+    window.addEventListener('beforeunload', (event) => {
+      if (dirty && !persist()) { event.preventDefault(); event.returnValue = ''; }
+      if (conversionDirty) { event.preventDefault(); event.returnValue = ''; }
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dirty) persist(); });
+    window.addEventListener('storage', (event) => {
+      if (!destination && (event.key === STORAGE_KEY || event.key === null) && event.newValue !== knownStorageValue && !storageBlocked) {
+        storageBlocked = true;
+        dirty = true;
+        clearTimeout(saveTimer);
+        setSaveStatus('其他窗口已更新，请先下载再刷新', true);
+        toast('另一窗口已更新草稿。当前内容已保留在页面中，请下载保存后再刷新。', true);
+      }
+    });
+  }
+  function openWorkspace(target) {
+    const loaded = loadState(target);
+    destination = target;
+    state = loaded;
+    dirty = false;
+    lastWritten = target?.workspace ? JSON.stringify(state) : null;
+    $('#retry-save').hidden = true;
+    applyTheme();
+    if (!editor) {
+      makeEditor();
+      bindEvents();
+    } else {
+      isSwitching = true;
+      editor.cm.setValue(activeDoc()?.content || '');
+      editor.cm.clearHistory();
+      isSwitching = false;
+      setView('editor');
+    }
+    updateDocumentList();
+    $('#document-title').value = activeDoc()?.title || '';
+    document.title = (activeDoc()?.title || activeFolder()?.name || '我的文档') + ' · 墨页';
+    updateConverterActions();
+    renderMarkdown();
+    persist();
+    refreshEditors();
+  }
+  MoyeAccount.start({
+    open: openWorkspace, validate: loadState, toast,
+    flush: async () => {
+      if (destination) await flushDirectory();
+      else if (dirty && !persist()) throw new Error('浏览器草稿保存失败。');
+    },
+    canLeave: () => !conversionDirty || confirm('HTML 转换输入尚未保存。确认离开吗？'),
+    leaving: () => { dirty = conversionDirty = false; clearTimeout(saveTimer); }
+  }).catch(error => { $('#login-error').textContent = error.message; });
+}());

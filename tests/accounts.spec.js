@@ -1,0 +1,145 @@
+const { test, expect } = require('@playwright/test');
+const { spawn } = require('node:child_process');
+const { mkdtemp, rm, readFile, readdir } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
+let root, server, url;
+const adminPass = require('node:crypto').randomUUID();
+test.beforeAll(async () => {
+  root = await mkdtemp(path.join(tmpdir(),'moye-accounts-'));
+  server = spawn('python3',['server.py','--port','0','--data',root],{cwd:path.resolve(__dirname,'..'),env:{...process.env,MOYE_INITIAL_ADMIN_PASSWORD:adminPass}});
+  let log = '';
+  server.stderr.on('data', chunk => { log += chunk; });
+  const output = await Promise.race([once(server.stdout,'data'), once(server,'exit').then(() => { throw new Error(log || 'Server closed'); })]);
+  [url] = output[0].toString().match(/http:\/\/[^\s]+/);
+});
+test.afterAll(async () => {
+  if (server?.exitCode === null) { const done=once(server,'exit'); server.kill(); await done; }
+  if(root) await rm(root,{recursive:true,force:true});
+});
+async function login(page, account='aoboadmin', pwd=adminPass) {
+  await page.goto(url);
+  await page.locator('#login-account').fill(account);
+  await page.locator('#login-password').fill(pwd);
+  await page.locator('#login-form button').click();
+  await expect(page.locator('#user-name')).toBeVisible();
+}
+async function menu(page, action) { await page.locator('#user-button').click(); await page.locator(action).click(); }
+async function createUser(request, name) {
+  const signed=await request.post(url+'api/login',{headers:{'X-Moye-Request':'1'},data:{account:'aoboadmin',password:adminPass}});
+  const {user}=await signed.json();
+  const response=await request.post(url+'api/users',{headers:{'X-Moye-Request':'1','X-Moye-User':user.id},data:{account:name,name,email:'',phone:'',avatar:11,password:'test-password'}});
+  expect(response.status()).toBe(200);
+}
+async function value(page, text) {
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el,t) => el.CodeMirror.setValue(t),text);
+}
+test('tourist login and profile controls respect the guest boundary',async({page}) => {
+  await page.goto(url);
+  await expect(page.getByRole('heading',{name:'欢迎使用墨页文档'})).toBeVisible();
+  await page.locator('#guest-login').click();
+  await expect(page.locator('#user-name')).toHaveText('游客');
+  for(const action of ['#user-info','#user-password']) {
+    await menu(page,action); await expect(page.locator('#toast')).toHaveText('游客模式不支持');
+  }
+  await page.locator('#storage-settings').click();
+  await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/default/');
+  await expect(page.locator('#pick-local')).toHaveCount(0);
+  await expect(page.locator('#admin-entry')).toBeHidden();
+  expect((await page.request.get(url+'api/workspace')).status()).toBe(401);
+  expect((await page.request.get(url+'doc/default/')).status()).toBe(404);
+  await expect.poll(async()=>readdir(path.join(root,'doc'))).not.toContain('default');
+});
+test('administrator manages profiles, avatars, login credentials and deletion',async({page,browser}) => {
+  await login(page);
+  await page.locator('#admin-entry').click();
+  await page.locator('#add-user').click();
+  await expect(page.locator('.avatar-list img')).toHaveCount(50);
+  await expect.poll(()=>page.locator('.avatar-list img').evaluateAll(img=>img.filter(i=>i.complete && i.naturalWidth>0).length)).toBe(50);
+  await page.getByRole('button',{name:'山水头像 34'}).click();
+  for(const [field,text] of Object.entries({account:'reader',name:'测试用户',email:'reader@example.com',phone:'13800000000',password:'test-password'})) await page.locator('#field-'+field).fill(text);
+  await page.locator('#user-form button[type=submit], #user-form .dialog-buttons button').click();
+  const row=page.locator('tr').filter({hasText:'测试用户'});
+  await expect(row).toContainText('reader@example.com');
+  const ctx=await browser.newContext();
+  const other=await ctx.newPage();
+  try {
+    await login(other,'reader','test-password');
+    await expect(other.locator('#admin-entry')).toBeHidden();
+    await menu(other,'#user-info'); await expect(other.locator('.profile-data')).toContainText('13800000000');
+    await expect(other.locator('.profile-avatar')).toHaveAttribute('src','assets/avatars/34.png');
+    await other.locator('.account-close').click();
+    const {user}=await (await other.request.get(url+'api/session')).json();
+    expect((await other.request.get(url+'api/users',{headers:{'X-Moye-User':user.id}})).status()).toBe(403);
+    await menu(other,'#user-password'); await other.locator('#new-password').fill('changed-secret'); await other.locator('#repeat-password').fill('changed-secret'); await other.locator('#password-form button').click();
+    await menu(other,'#user-exit');
+    await other.locator('#login-account').fill('reader'); await other.locator('#login-password').fill('test-password'); await other.locator('#login-form button').click();
+    await expect(other.locator('#login-error')).toContainText('账号或密码错误');
+    await login(other,'reader','changed-secret');
+    await row.locator('.edit-user').click(); await page.locator('#field-name').fill('新名称'); await page.locator('#field-account').fill('reader2'); await page.locator('#field-password').fill('reset-password');
+    await page.locator('#user-form .dialog-buttons button').click();
+    await expect(page.locator('.user-table')).toContainText('reader2');
+    await login(other,'reader2','reset-password'); await expect(other.locator('#user-name')).toHaveText('新名称');
+    await page.locator('tr').filter({hasText:'reader2'}).locator('.delete-user').click();
+    await page.locator('#confirm-user-delete').click(); await expect(page.locator('tr').filter({hasText:'reader2'})).toHaveCount(0);
+    expect((await (await other.request.get(url+'api/session')).json()).user).toBeNull();
+  } finally { await ctx.close(); }
+});
+test('cloud Markdown files survive re-login, are private and reject stale updates',async({page,request,browser})=>{
+  await createUser(request,'cloud_user'); await createUser(request,'separate_user');
+  await login(page,'cloud_user','test-password');
+  await page.locator('#new-document').click();
+  await page.locator('#document-title').fill('工作笔记'); await page.locator('#document-title').press('Enter'); await value(page,'# 我的云盘');
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  expect(await readFile(path.join(root,'doc','cloud_user','工作笔记.md'),'utf8')).toBe('# 我的云盘');
+  expect((await page.request.get(url+'doc/cloud_user/%E5%B7%A5%E4%BD%9C%E7%AC%94%E8%AE%B0.md')).status()).toBe(404);
+  const other=await browser.newContext();
+  try {
+    const p=await other.newPage();
+    await login(p,'separate_user','test-password');
+    await expect(p.locator('.document-row')).toHaveCount(0);
+    await menu(p,'#user-exit'); await login(p,'cloud_user','test-password');
+    await expect(p.locator('#markdown-preview h1')).toHaveText('我的云盘');
+    await value(p,'# 新版本'); await expect(p.locator('#save-status')).toHaveText('已保存到线上云盘');
+    await value(page,'# 本页草稿'); await expect(page.locator('#save-status')).toContainText('其他窗口更新');
+    expect(await readFile(path.join(root,'doc','cloud_user','工作笔记.md'),'utf8')).toBe('# 新版本');
+  } finally {await other.close();}
+});
+test('local directory reads and writes files, remembers handle and keeps cloud separate',async({page,request})=>{
+  await createUser(request,'local_user');
+  // Supply a browser-backed directory handle in place of the native OS picker.
+  await page.addInitScript(()=>{ window.showDirectoryPicker=async()=> (await navigator.storage.getDirectory()).getDirectoryHandle('本地笔记',{create:true}); });
+  await login(page,'local_user','test-password');
+  await page.evaluate(async()=>{const dir=await window.showDirectoryPicker();const f=await dir.getFileHandle('已有文件.md',{create:true});const w=await f.createWritable();await w.write('# 来自目录');await w.close();});
+  await page.locator('#storage-settings').click(); await page.locator('#pick-local').click();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('来自目录');
+  await value(page,'# 本地修改'); await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
+  async function disk(){return page.evaluate(async()=> (await (await (await window.showDirectoryPicker()).getFileHandle('已有文件.md')).getFile()).text());}
+  expect(await disk()).toBe('# 本地修改');
+  await page.reload(); await expect(page.locator('#markdown-preview h1')).toHaveText('本地修改');
+  await page.evaluate(async()=>{const f=await (await window.showDirectoryPicker()).getFileHandle('已有文件.md');const w=await f.createWritable();await w.write('# 外部更新');await w.close();});
+  await page.locator('#storage-settings').click(); await page.locator('#reread-local').click(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
+  await page.locator('#storage-settings').click(); await page.locator('#use-cloud').click();
+  await expect(page.locator('#storage-summary')).toHaveText('/moye/doc/local_user/');
+  await expect(page.locator('.document-row')).toHaveCount(0);
+  expect(await disk()).toBe('# 外部更新');
+  await page.reload();await expect(page.locator('.document-row')).toHaveCount(0);
+});
+test('local edits preserve an externally changed file and stay available to download',async({page,request})=>{
+  await createUser(request,'conflict_user');
+  await page.addInitScript(()=>{ window.showDirectoryPicker=async()=> (await navigator.storage.getDirectory()).getDirectoryHandle('手稿',{create:true}); });
+  await login(page,'conflict_user','test-password');
+  await page.locator('#storage-settings').click(); await page.locator('#pick-local').click();
+  await expect(page.locator('#storage-summary')).toHaveText('本地 · 手稿');
+  await page.locator('#new-document').click();
+  await page.locator('#document-title').fill('现场记录'); await page.locator('#document-title').press('Enter');
+  await value(page,'原稿'); await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
+  async function filenames(){ return page.evaluate(async()=>{const files=[];for await(const name of (await window.showDirectoryPicker()).keys()) if(name.endsWith('.md')) files.push(name);return files;}); }
+  expect(await filenames()).toEqual(['现场记录.md']);
+  await page.evaluate(async()=>{const f=await (await window.showDirectoryPicker()).getFileHandle('现场记录.md'); const w=await f.createWritable();await w.write('外部修改');await w.close();});
+  await value(page,'尚未保存的本页修改');await expect(page.locator('#save-status')).toContainText('其他位置修改');
+  expect(await page.evaluate(async()=> (await (await (await window.showDirectoryPicker()).getFileHandle('现场记录.md')).getFile()).text())).toBe('外部修改');
+  const pending=page.waitForEvent('download'); await page.locator('#save-markdown').click();
+  expect(await readFile(await (await pending).path(),'utf8')).toBe('尚未保存的本页修改');
+});

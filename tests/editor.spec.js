@@ -1,0 +1,411 @@
+const { test, expect } = require('@playwright/test');
+const { pathToFileURL } = require('node:url');
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const appURL = pathToFileURL(path.resolve(__dirname, '../index.html')).href;
+
+async function open(page) {
+  await page.goto(appURL);
+  await page.locator('#guest-login').click();
+  await expect(page.locator('#save-status')).toHaveText('已自动保存到浏览器');
+  await expect(page.locator('#markdown-preview h1')).toBeVisible();
+}
+async function setMarkdown(page, content) {
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el, value) => el.CodeMirror.setValue(value), content);
+}
+async function setHTML(page, content) {
+  await page.locator('[data-view="html-markdown"]').click();
+  await page.locator('#html-input .CodeMirror').evaluate((el, value) => el.CodeMirror.setValue(value), content);
+  await page.locator('#convert-html').click();
+}
+async function converted(page) {
+  return page.locator('#converted-markdown .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
+}
+async function paste(page, plain, html = '') {
+  return page.locator('#markdown-editor .CodeMirror').evaluate((el, clipboard) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', clipboard.plain);
+    if (clipboard.html) data.setData('text/html', clipboard.html);
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    el.CodeMirror.getInputField().dispatchEvent(event);
+    return event.defaultPrevented;
+  }, { plain, html });
+}
+async function downloadedText(page, action) {
+  const pending = page.waitForEvent('download');
+  await action();
+  const download = await pending;
+  return { name: download.suggestedFilename(), text: await fs.readFile(await download.path(), 'utf8') };
+}
+
+test('double-click file works offline with no external requests or page errors', async ({ page, context }) => {
+  const errors = [];
+  const remote = [];
+  const failed = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('requestfailed', (request) => failed.push(request.url()));
+  page.on('request', (request) => { if (/^https?:/.test(request.url())) remote.push(request.url()); });
+  await context.setOffline(true);
+  await open(page);
+  await expect(page.locator('#markdown-editor .CodeMirror')).toBeVisible();
+  await page.locator('[data-view="markdown-html"]').click();
+  await expect(page.locator('#html-output')).toBeVisible();
+  await page.locator('[data-view="html-markdown"]').click();
+  await page.locator('#html-example').click();
+  expect(await converted(page)).toContain('# 把想法写下来');
+  expect(errors).toEqual([]);
+  expect(remote).toEqual([]);
+  expect(failed).toEqual([]);
+});
+
+test('Markdown renders GFM, Unicode, highlighted code and sanitized HTML', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '# 中文😀\n\n**加粗** 和 ~~删除~~\n\n- [x] 完成\n- [ ] 待办\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```javascript\nconst answer = 42;\n```\n\n<script>window.bad=1</script><img src="x" onerror="window.bad=2"><a href="javascript:alert(1)">危险</a>');
+  await expect(page.locator('#markdown-preview h1')).toHaveText('中文😀');
+  await expect(page.locator('#markdown-preview strong')).toHaveText('加粗');
+  await expect(page.locator('#markdown-preview table tbody td')).toHaveCount(2);
+  await expect(page.locator('#markdown-preview input[type=checkbox]')).toHaveCount(2);
+  await expect(page.locator('#markdown-preview input').first()).toBeDisabled();
+  await expect(page.locator('#markdown-preview code .cm-keyword')).toHaveText('const');
+  expect(await page.evaluate(() => window.bad)).toBeUndefined();
+  await page.locator('#source-tab').click();
+  const html = await page.locator('#html-output .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
+  expect(html).toContain('<h1');
+  expect(html).not.toContain('<script');
+  expect(html).not.toContain('onerror');
+  expect(html).not.toContain('javascript:');
+});
+
+test('HTML converts headings, nested lists, links, tables, tasks and code fences', async ({ page }) => {
+  await open(page);
+  await setHTML(page, '<h1>标题</h1><p><strong>粗体</strong> <em>斜体</em> <del>删除</del> <a href="https://example.com">链接</a></p><ul><li>外层<ul><li>内层</li></ul></li><li><input type="checkbox" checked>任务</li></ul><table><thead><tr><th>甲</th><th>乙</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table><pre><code class="language-js">const x = "```";\n</code></pre>');
+  const markdown = await converted(page);
+  expect(markdown).toContain('# 标题');
+  expect(markdown).toContain('**粗体**');
+  expect(markdown).toContain('*斜体*');
+  expect(markdown).toMatch(/~+删除~+/);
+  expect(markdown).toContain('[链接](https://example.com)');
+  expect(markdown).toContain('[x]');
+  expect(markdown).toContain('| 甲 | 乙 |');
+  expect(markdown).toContain('````js');
+  await page.locator('#use-converted').click();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('标题');
+  await expect(page.locator('#markdown-preview code')).toHaveText('const x = "```";\n');
+});
+
+test('conversion and preview never automatically request external images', async ({ page }) => {
+  const imageRequests = [];
+  page.on('request', (req) => { if (req.url().includes('tracking-image')) imageRequests.push(req.url()); });
+  await open(page);
+  await setHTML(page, '<h1>安全内容</h1><img src="https://example.com/tracking-image.png"><script>window.evil=1</script><iframe src="https://example.com/tracking-image"></iframe><style>body{display:none}</style><a href="javascript:alert(1)">恶意链接</a>');
+  const output = await converted(page);
+  expect(output).toContain('# 安全内容');
+  expect(output).not.toContain('window.evil');
+  expect(output).not.toContain('javascript:');
+  await page.locator('#use-converted').click();
+  await expect(page.getByRole('button', { name: '加载外部图片' })).toBeVisible();
+  expect(imageRequests).toEqual([]);
+  expect(await page.evaluate(() => window.evil)).toBeUndefined();
+});
+
+test('empty and headerless tables convert without errors, preserving data and pipes', async ({ page }) => {
+  await open(page);
+  await setHTML(page, '<table></table><p>空表格后仍有正文</p><table><tr><td>A|B</td><td>**原文**</td></tr><tr><td>下一行</td><td>2</td></tr></table>');
+  const output = await converted(page);
+  expect(output).toContain('空表格后仍有正文');
+  expect(output).toContain('A\\|B');
+  expect(output).toContain('下一行');
+  await page.locator('#use-converted').click();
+  await expect(page.locator('#markdown-preview table tbody td').first()).toHaveText('A|B');
+  await expect(page.locator('#markdown-preview table tbody td')).toHaveCount(4);
+});
+
+test('rich-text business table becomes five-column Markdown with expanded system names', async ({ page }) => {
+  await open(page);
+  const input = await fs.readFile(path.join(__dirname, 'fixtures/merged-business-table.html'), 'utf8');
+  await setHTML(page, input);
+  const output = await converted(page);
+  const lines = output.split('\n');
+  expect(lines).toHaveLength(17);
+  expect(lines[0]).toBe('| 系统 | 需求描述 | 核心业务价值 | 进度 | 上线时间 |');
+  expect(lines[1]).toBe('| --- | --- | --- | --- | --- |');
+  expect(output).not.toContain('<table');
+  expect(output).not.toContain('rowspan');
+  expect(output).not.toContain('data-mce');
+  await expect(page.locator('#conversion-status')).toContainText('已展开合并单元格');
+  await expect(page.locator('#conversion-status')).toContainText('已识别首行表头');
+  const result = await downloadedText(page, () => page.locator('#download-converted').click());
+  expect(result.text).toBe(output);
+  await page.locator('#use-converted').click();
+  await expect(page.locator('#markdown-preview table thead th')).toHaveText(['系统', '需求描述', '核心业务价值', '进度', '上线时间']);
+  const rows = await page.locator('#markdown-preview table tbody tr').evaluateAll((rows) => rows.map((row) => Array.from(row.cells, (cell) => cell.textContent)));
+  const systems = ['系统A', '系统A', '系统A', '系统B', '系统B', '系统C', '系统C', '系统D', '系统E', '系统E', '系统E', '系统E', '系统E', '系统F', '系统F'];
+  expect(rows).toHaveLength(15);
+  rows.forEach((row, index) => {
+    expect(row).toHaveLength(5);
+    expect(row[0]).toBe(systems[index]);
+    expect(row[1]).toBe('需求' + (index + 1));
+    expect(row[2]).toBe('价值' + (index + 1));
+  });
+  expect(rows[1].slice(3)).toEqual(['40%', '2026年11月26日']);
+  expect(rows[12].slice(3)).toEqual(['50%', '2027年1月30日']);
+});
+
+test('row and column spans expand together without shifting cells or losing inline formatting', async ({ page }) => {
+  await open(page);
+  await setHTML(page, '<table><thead><tr><th>甲</th><th>乙</th><th>丙</th></tr></thead><tbody><tr><td rowspan="2" colspan="2"><strong>分组A</strong></td><td>行1</td></tr><tr><td>行2</td></tr><tr><td>分组B</td><td colspan="2">A|B<br>第二行</td></tr></tbody></table>');
+  const output = await converted(page);
+  expect(output).toContain('| **分组A** | **分组A** | 行1 |');
+  expect(output).toContain('| **分组A** | **分组A** | 行2 |');
+  await page.locator('#use-converted').click();
+  const rows = await page.locator('#markdown-preview table tbody tr').evaluateAll((rows) => rows.map((row) => Array.from(row.cells, (cell) => cell.innerText)));
+  expect(rows).toEqual([['分组A', '分组A', '行1'], ['分组A', '分组A', '行2'], ['分组B', 'A|B\n第二行', 'A|B\n第二行']]);
+  await expect(page.locator('#markdown-preview tbody strong')).toHaveCount(4);
+});
+
+test('rowspan zero ends at its row group and never overwrites the next group', async ({ page }) => {
+  await open(page);
+  await setHTML(page, '<table><thead><tr><th>分组</th><th>内容</th></tr></thead><tbody><tr><td rowspan="0">A组</td><td>A1</td></tr><tr><td>A2</td></tr></tbody><tbody><tr><td>B组</td><td>B1</td></tr></tbody></table>');
+  const output = await converted(page);
+  expect(output).toContain('| A组 | A1 |');
+  expect(output).toContain('| A组 | A2 |');
+  expect(output).toContain('| B组 | B1 |');
+  expect(output.split('\n')).toHaveLength(5);
+});
+
+test('nested tables are retained with an explicit conversion notice', async ({ page }) => {
+  await open(page);
+  await setHTML(page, '<table><tr><td>外层<table><tr><td>内层</td></tr></table></td></tr></table>');
+  expect(await converted(page)).toContain('<table');
+  await expect(page.locator('#conversion-status')).toContainText('1 张嵌套或过大表格保留为 HTML');
+});
+
+test('pasted Markdown tables render with borders and header styling in live preview', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '');
+  const markdown = '| 系统 | 需求描述 | 核心业务价值 | 进度 | 上线时间 |\n| --- | --- | --- | --- | --- |\n| A系统 | 需求1 | 价值1 | 已上线 | 2026年11月12日 |\n| 需求2 | 价值2 | 20% | 2026年11月19日 | |';
+  await page.locator('#source-tab').click();
+  expect(await paste(page, markdown)).toBe(true);
+  await expect(page.locator('#preview-tab')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#markdown-preview thead th')).toHaveText(['系统', '需求描述', '核心业务价值', '进度', '上线时间']);
+  await expect(page.locator('#markdown-preview tbody tr')).toHaveCount(2);
+  const style = await page.locator('#markdown-preview td').first().evaluate((cell) => ({ border: getComputedStyle(cell).borderTopWidth, borderStyle: getComputedStyle(cell).borderTopStyle, headerColor: getComputedStyle(cell.closest('table').querySelector('th')).backgroundColor }));
+  expect(style.border).toBe('1px');
+  expect(style.borderStyle).toBe('solid');
+  expect(style.headerColor).not.toBe('rgba(0, 0, 0, 0)');
+  // Preserve supplied data verbatim; do not guess how to repair shifted cells.
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toBe(markdown);
+});
+
+test('copying a rendered webpage table converts HTML rather than losing the grid as plain text', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '');
+  const html = '<table><thead><tr><th>系统</th><th>需求描述</th></tr></thead><tbody><tr><td rowspan="2">A系统</td><td><strong>需求1</strong></td></tr><tr><td>需求2</td></tr></tbody></table>';
+  expect(await paste(page, '系统\t需求描述\nA系统\t需求1\n\t需求2', html)).toBe(true);
+  await expect(page.locator('#markdown-preview tbody tr')).toHaveCount(2);
+  await expect(page.locator('#markdown-preview tbody tr td:first-child')).toHaveText(['A系统', 'A系统']);
+  await expect(page.locator('#markdown-preview strong')).toHaveText('需求1');
+  const saved = await downloadedText(page, () => page.locator('#save-markdown').click());
+  expect(saved.text).toContain('| A系统 | **需求1** |');
+  expect(saved.text).toContain('| A系统 | 需求2 |');
+  expect(saved.text).not.toContain('<table');
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toBe('');
+});
+
+test('spreadsheet TSV paste supports quoted multiline cells, pipes and literal HTML characters', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '');
+  expect(await paste(page, '名称\t备注\r\n条目A\t"第一行\n第二行"\r\n条目B\t"A|B 和 <b>原文</b>"\r\n')).toBe(true);
+  await expect(page.locator('#markdown-preview thead th')).toHaveText(['名称', '备注']);
+  await expect(page.locator('#markdown-preview tbody tr')).toHaveCount(2);
+  const values = await page.locator('#markdown-preview tbody tr').evaluateAll((rows) => rows.map((row) => Array.from(row.cells, (cell) => cell.innerText)));
+  expect(values).toEqual([['条目A', '第一行\n第二行'], ['条目B', 'A|B 和 <b>原文</b>']]);
+  await expect(page.locator('#markdown-preview b')).toHaveCount(0);
+});
+
+test('a table pasted into surrounding prose becomes a separate block and leaves the prose intact', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '前文后文');
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.setCursor({ line: 0, ch: 2 }));
+  expect(await paste(page, '| 名称 | 数量 |\n| --- | --- |\n| 商品A | 3 |')).toBe(true);
+  await expect(page.locator('#markdown-preview table')).toHaveCount(1);
+  await expect(page.locator('#markdown-preview p')).toHaveText(['前文', '后文']);
+  await expect(page.locator('#markdown-preview tbody td')).toHaveText(['商品A', '3']);
+});
+
+test('genuine Markdown wins over clipboard HTML and the HTML export view stays selected', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '');
+  await page.locator('[data-view="markdown-html"]').click();
+  const markdown = '| 名称 | 数量 |\n| --- | --- |\n| 正确内容 | 3 |';
+  expect(await paste(page, markdown, '<table><tr><td>错误内容</td></tr></table>')).toBe(true);
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toBe(markdown);
+  await expect(page.locator('#source-tab')).toHaveAttribute('aria-selected', 'true');
+  expect(await page.locator('#html-output .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toContain('正确内容');
+});
+
+test('ordinary text and code examples are left to normal paste behavior', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '');
+  expect(await paste(page, '普通文本，不是表格')).toBe(false);
+  const fenced = '```markdown\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```';
+  expect(await paste(page, fenced, '<table><tr><td>代码里的表格</td></tr></table>')).toBe(false);
+  await setMarkdown(page, '~~~markdown\n\n~~~');
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.setCursor({ line: 1, ch: 0 }));
+  expect(await paste(page, '名称\t数量\nA\t1', '<table><tr><td>代码</td></tr></table>')).toBe(false);
+});
+
+test('untrusted table paste removes scripts and never automatically fetches image URLs', async ({ page }) => {
+  const requests = [];
+  page.on('request', (req) => { if (req.url().includes('paste-tracker')) requests.push(req.url()); });
+  await open(page);
+  await setMarkdown(page, '');
+  expect(await paste(page, '名称\t备注\nA\t图片', '<table><tr><th>名称</th><th>备注</th></tr><tr><td>A</td><td><img src="https://example.com/paste-tracker.png" onerror="window.pasteAttack=1"><script>window.pasteAttack=2</script><a href="javascript:alert(1)">链接</a></td></tr></table>')).toBe(true);
+  await expect(page.locator('#markdown-preview tbody tr')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '加载外部图片' })).toBeVisible();
+  expect(await page.evaluate(() => window.pasteAttack)).toBeUndefined();
+  expect(requests).toEqual([]);
+  const md = await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
+  expect(md).not.toContain('onerror');
+  expect(md).not.toContain('javascript:');
+});
+
+test('heading links work and untrusted IDs cannot collide with app controls', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '[跳到标题](#中文标题)\n\n# 中文标题\n\n<div id="save-status">正文</div>');
+  await expect(page.locator('#markdown-preview h1')).toHaveAttribute('id', 'moye-heading-中文标题');
+  await expect(page.locator('#markdown-preview a')).toHaveAttribute('href', '#moye-heading-中文标题');
+  await expect(page.locator('#save-status')).toHaveCount(1);
+  await expect(page.locator('#markdown-preview #user-content-save-status')).toHaveText('正文');
+});
+
+test('import and export preserve UTF-8 and export a standalone sanitized HTML file', async ({ page, context }) => {
+  await open(page);
+  const input = '\uFEFF# 导入文档😀\n\n你好，**世界**！\n\n<script>window.bad=1</script>';
+  await page.locator('#file-input').setInputFiles({ name: '中文文档.md', mimeType: 'text/markdown', buffer: Buffer.from(input) });
+  await expect(page.locator('#document-title')).toHaveValue('中文文档');
+  await expect(page.locator('#markdown-preview h1')).toHaveText('导入文档😀');
+  const markdown = await downloadedText(page, () => page.locator('#save-markdown').click());
+  expect(markdown.name).toBe('中文文档.md');
+  expect(markdown.text).toBe(input.replace(/^\uFEFF/, ''));
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  expect(html.name).toBe('中文文档.html');
+  expect(html.text).toContain('<!doctype html>');
+  expect(html.text).toContain('<style>');
+  expect(html.text).toContain('你好，<strong>世界</strong>');
+  expect(html.text).not.toContain('<script>');
+  expect(html.text).not.toContain('<link');
+  const exportedFile = test.info().outputPath('exported.html');
+  await fs.writeFile(exportedFile, html.text);
+  const exportPage = await context.newPage();
+  await context.setOffline(true);
+  await exportPage.goto(pathToFileURL(exportedFile).href);
+  await expect(exportPage.locator('h1')).toHaveText('导入文档😀');
+});
+
+test('HTML import opens converter and creates a separate Markdown document', async ({ page }) => {
+  await open(page);
+  await page.locator('#file-input').setInputFiles({ name: '网页.htm', mimeType: 'text/html', buffer: Buffer.from('<h1>网页正文</h1><p>一段内容</p>') });
+  await expect(page.locator('#converter-view')).toHaveClass(/active/);
+  expect(await converted(page)).toContain('# 网页正文');
+  await page.locator('#use-converted').click();
+  await expect(page.locator('#document-title')).toHaveValue('网页');
+  await expect(page.locator('#document-list .document-row')).toHaveCount(2);
+  await page.locator('#document-list .document-open').filter({ hasText: '欢迎使用墨页' }).click();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('给想法，一个安静的地方。');
+});
+
+test('draft, rename and theme survive reload, and delete requires confirmation', async ({ page }) => {
+  await open(page);
+  await page.locator('#new-document').click();
+  await page.locator('#document-title').fill('我的笔记');
+  await page.locator('#document-title').press('Enter');
+  await setMarkdown(page, '# 保留这份草稿\n\n中文、emoji 🌱');
+  await page.locator('#theme-button').click();
+  await expect(page.locator('#save-status')).toHaveText('已自动保存到浏览器');
+  await page.reload();
+  await expect(page.locator('#document-title')).toHaveValue('我的笔记');
+  await expect(page.locator('#markdown-preview h1')).toHaveText('保留这份草稿');
+  await expect(page.locator('body')).toHaveClass(/dark/);
+  await page.getByRole('button', { name: '删除文档：我的笔记', exact: true }).click();
+  await page.locator('#cancel-delete').click();
+  await expect(page.locator('#document-list .document-row')).toHaveCount(2);
+  await page.getByRole('button', { name: '删除文档：我的笔记', exact: true }).click();
+  await page.locator('#confirm-delete').click();
+  await expect(page.locator('#document-list .document-row')).toHaveCount(1);
+});
+
+test('storage failure is visible and Markdown can still be downloaded', async ({ page }) => {
+  await page.addInitScript(() => { Storage.prototype.setItem = function () { throw new DOMException('Quota exceeded', 'QuotaExceededError'); }; });
+  await page.goto(appURL);
+  await page.locator('#guest-login').click();
+  await expect(page.locator('#save-status')).toHaveText('浏览器保存失败，请下载文件');
+  await setMarkdown(page, '# 保存失败时仍然能导出');
+  const result = await downloadedText(page, () => page.locator('#save-markdown').click());
+  expect(result.text).toBe('# 保存失败时仍然能导出');
+  await expect(page.locator('#save-status')).toHaveClass(/save-error/);
+});
+
+test('a stale second window cannot silently overwrite another window’s saved draft', async ({ page, context }) => {
+  await open(page);
+  const second = await context.newPage();
+  await open(second);
+  await setMarkdown(page, '# 第一窗口的新内容');
+  await expect(page.locator('#save-status')).toHaveText('已自动保存到浏览器');
+  await setMarkdown(second, '# 第二窗口的独立修改');
+  await expect(second.locator('#save-status')).toHaveClass(/save-error/);
+  const saved = await second.evaluate(() => JSON.parse(localStorage.getItem('moye.workspace.v1')));
+  expect(saved.documents.find((doc) => doc.id === saved.activeId).content).toBe('# 第一窗口的新内容');
+  const result = await downloadedText(second, () => second.locator('#save-markdown').click());
+  expect(result.text).toBe('# 第二窗口的独立修改');
+});
+
+test('format tools, link validation, search and focus mode work', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '一段文字');
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.setSelection({ line: 0, ch: 0 }, { line: 0, ch: 4 }));
+  await page.getByRole('button', { name: '加粗', exact: true }).click();
+  await expect(page.locator('#markdown-preview strong')).toHaveCount(1);
+  await expect(page.locator('#markdown-preview strong')).toHaveText('一段文字');
+  await page.getByRole('button', { name: '插入链接', exact: true }).click();
+  await page.locator('#insert-url').fill('javascript:alert(1)');
+  await page.locator('#insert-form button[type=submit]').click();
+  await expect(page.locator('#insert-error')).toHaveText('请输入有效且受支持的地址。');
+  await page.locator('#insert-url').fill('https://example.com');
+  await page.locator('#insert-form button[type=submit]').click();
+  await expect(page.locator('#markdown-preview a')).toHaveAttribute('href', 'https://example.com');
+  await page.locator('#find-button').click();
+  await expect(page.locator('.CodeMirror-dialog input')).toBeVisible();
+  await page.locator('.CodeMirror-dialog input').press('Escape');
+  await page.locator('#focus-button').click();
+  await expect(page.locator('body')).toHaveClass(/focus-mode/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('body')).not.toHaveClass(/focus-mode/);
+});
+
+test('save shortcut starts exactly one download from the editing area', async ({ page }) => {
+  await open(page);
+  let count = 0;
+  page.on('download', () => count++);
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.focus());
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const output = await downloadedText(page, () => page.keyboard.press(modifier + '+s'));
+  expect(output.name).toBe('欢迎使用墨页.md');
+  await expect(page.locator('#toast')).toContainText('已发起下载');
+  // Give any second event from the same bubbling key press a turn to arrive.
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(count).toBe(1);
+});
+
+test('mobile layout fits the viewport and both workflows remain usable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('#markdown-preview')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('mobile.png') });
+  await page.locator('[data-view="html-markdown"]').click();
+  await page.locator('#html-example').click();
+  expect(await converted(page)).toContain('# 把想法写下来');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
