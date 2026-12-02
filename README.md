@@ -10,7 +10,8 @@
 
 ## 在线体验
 
-访问站点：[https://privseek.cn/moye/](https://privseek.cn/moye/)
+1. 访问地址：[【墨页】落笔成墨，页载真知](https://privseek.cn/moye/)
+2. 登录用户名：`guest`，密码：`88888888`
 
 ## 立即使用
 
