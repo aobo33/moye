@@ -2,7 +2,7 @@
 
 基于 [pandao/editor.md](https://github.com/pandao/editor.md) 和用户提供的 `editor.md-master.zip` 开发。支持 Markdown 编辑与实时预览、Markdown 转 HTML、HTML 转 Markdown。界面与操作提示为中文。
 
-当前版本 **1.2.0**。支持账号登录、游客体验、管理员用户管理、线上云盘和本地目录。已部署到阿里云，可 [在线使用墨页](https://privseek.cn/moye/)。服务器路径和恢复步骤见 [阿里云部署记录](docs/deployment-aliyun.md)。
+当前版本 **1.2.0**。支持账号登录、游客体验、管理员用户管理、线上云盘和本地目录。已部署到阿里云，可 [在线使用墨页](https://privseek.cn/moye/)。
 
 1.0.2 支持直接粘贴 Markdown 表格、网页/聊天界面的已排版表格，以及 Excel/表格软件的制表符数据。表格粘贴后自动转换为 Markdown，并在文档编辑页显示实时预览。
 

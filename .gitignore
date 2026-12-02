@@ -10,3 +10,4 @@ playwright-report/
 *.p12
 *.pfx
 __pycache__/
+/docs/deployment-aliyun.md
