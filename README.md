@@ -8,6 +8,10 @@
 
 1.0.1 已修复富文本 HTML 合并表格转换时仍输出整张 HTML 的问题；支持展开跨行、跨列单元格，自动识别常见业务字段表头，并在转换状态中提示处理结果。
 
+## 在线体验
+
+访问站点：[https://privseek.cn/moye/](https://privseek.cn/moye/)
+
 ## 立即使用
 
 **账号版**需要 Python 3.9 或更新版本。macOS 双击 `启动墨页.command`。也可在项目目录运行 `python3 server.py`，打开 [本机墨页](http://127.0.0.1:8765/moye/)。首次启动创建系统管理员 `aoboadmin`，首次设置密码时，请在终端按提示输入 8–128 字符。非交互启动前须设置 `MOYE_INITIAL_ADMIN_PASSWORD`。右上角头像菜单可查看资料、修改密码或退出登录。
