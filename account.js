@@ -5,6 +5,7 @@
   const avatarURL = n => 'assets/avatars/' + String(n).padStart(2,'0') + '.png';
   const cloudPath = () => '/moye/doc/' + (user?.account || 'default') + '/';
   let user = null, editor, source, panel, busy = false;
+  const hasFixedSettings = () => user?.account.toLowerCase() === 'guest';
   const guestKey = 'moye.guest';
   function guestFlag(value) {
     try {
@@ -89,6 +90,7 @@
   }
   function password() {
     if (!user) return guestMessage();
+    if (hasFixedSettings()) return editor.toast('guest 账号不能自行修改密码。', true);
     dialog('修改密码','<form id="password-form" class="account-form"><label for="new-password">新密码</label><input class="dialog-input" id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><label for="repeat-password">确认新密码</label><input class="dialog-input" id="repeat-password" type="password" autocomplete="new-password" required><div class="dialog-buttons"><button class="button button-primary">保存密码</button></div></form>');
     $('#password-form').onsubmit = guarded(async () => {
       if ($('#repeat-password').value !== $('#new-password').value) throw new Error('两次输入的密码不一致。');
@@ -171,6 +173,12 @@
   }
   function storage() {
     const localMode = source?.mode === 'local';
+    if (hasFixedSettings()) {
+      const location = localMode ? source.label : cloudPath();
+      dialog('存储设置','<section class="storage-choice"><strong>' + (localMode ? '本地存储目录' : '线上云盘目录') +
+        '</strong><code>' + esc(location) + '</code><small>guest 账号的存储位置固定。</small></section>');
+      return;
+    }
     const path = esc(cloudPath());
     let html = '<section class="storage-choice"><strong>线上云盘目录</strong><code>' + path + '</code><small>按登录账号自动分配</small>' + (localMode ? '<button class="button button-outline" id="use-cloud">切换至线上云盘</button>' : '') + '</section>';
     html += '<section class="storage-choice"><strong>本地存储目录</strong><small>' + (localMode ? '当前目录：' + esc(source.label) : '打开电脑目录中的 Markdown 文件') + '</small>' + (user ? '<button id="pick-local" class="button button-outline">选择本地目录</button>' + (localMode ? '<button id="reread-local" class="button button-outline">重新读取目录</button>' : '') : '') + '</section><p>' + (user ? '切换后打开目标目录已有的文档，原目录中的文档继续保留。' : '游客模式不支持目录读写。可以在浏览器中编辑和下载文档。') + '</p>';
@@ -191,8 +199,8 @@
     if (pref?.handle) {
       try { await activate(await local(pref.handle,false),false); return; }
       catch (e) {
-        dialog('打开已配置的本地目录','<p>' + esc(pref.handle.name) + '</p><p>' + esc(e.message) + '</p><div class="dialog-buttons"><button id="restore-cloud" class="button button-outline">打开线上云盘</button><button id="restore-local" class="button button-primary">重新授权并读取</button></div>');
-        $('#restore-cloud').onclick = guarded(async () => activate(await cloud(),true));
+        dialog('打开已配置的本地目录','<p>' + esc(pref.handle.name) + '</p><p>' + esc(e.message) + '</p><div class="dialog-buttons">' + (hasFixedSettings() ? '' : '<button id="restore-cloud" class="button button-outline">打开线上云盘</button>') + '<button id="restore-local" class="button button-primary">重新授权并读取</button></div>');
+        if ($('#restore-cloud')) $('#restore-cloud').onclick = guarded(async () => activate(await cloud(),true));
         $('#restore-local').onclick = guarded(async () => activate(await local(pref.handle,true),false));
         return;
       }

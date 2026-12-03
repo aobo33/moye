@@ -55,6 +55,32 @@ test('tourist login and profile controls respect the guest boundary',async({page
   expect((await page.request.get(url+'doc/default/')).status()).toBe(404);
   await expect.poll(async()=>readdir(path.join(root,'doc'))).not.toContain('default');
 });
+test('named guest keeps its storage location and cannot change or recover its password', async ({page, request}) => {
+  await createUser(request, 'Guest');
+  await login(page, 'guest', 'test-password');
+  const {user} = await (await page.request.get(url + 'api/session')).json();
+  await menu(page, '#user-password');
+  await expect(page.locator('#toast')).toContainText('不能自行修改密码');
+  await expect(page.locator('#password-form')).toHaveCount(0);
+  const headers = {'X-Moye-Request':'1', 'X-Moye-User':user.id};
+  expect((await page.request.put(url + 'api/password', {headers, data:{password:'another-password'}})).status()).toBe(403);
+  expect((await request.post(url + 'api/recover', {headers, data:{account:' GUEST ',email:'guest@example.com'}})).status()).toBe(403);
+  await menu(page, '#menu-storage');
+  await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/Guest/');
+  await expect(page.locator('#pick-local, #use-cloud')).toHaveCount(0);
+
+  // Simulate the local directory saved by this account before the restriction.
+  await page.evaluate(async id => {
+    const handle = await (await navigator.storage.getDirectory()).getDirectoryHandle('已有目录', {create:true});
+    await MoyeDirectory.preference(id, {handle});
+  }, user.id);
+  await page.reload();
+  await expect(page.locator('#user-name')).toBeVisible();
+  await menu(page, '#menu-storage');
+  await expect(page.locator('.storage-choice code')).toHaveText('已有目录');
+  await expect(page.locator('#pick-local, #use-cloud')).toHaveCount(0);
+});
+
 test('administrator manages profiles, avatars, login credentials and deletion',async({page,browser}) => {
   await login(page);
   await page.locator('#admin-entry').click();

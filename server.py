@@ -48,6 +48,10 @@ def digest(password, salt):
     return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000).hex()
 
 
+def require_password_self_service(account):
+    require(account.strip().lower() != 'guest', 403, 'guest 账号不能自行修改密码。')
+
+
 def new_password(value):
     require(isinstance(value, str) and 8 <= len(value) <= 128, 400, '密码长度须为 8 至 128 个字符。')
     salt = secrets.token_hex(16)
@@ -151,6 +155,7 @@ def recover_password(db, body, client_ip):
     account, email = body.get('account'), body.get('email')
     require(isinstance(account, str) and 0 < len(account.strip()) <= 48 and
             isinstance(email, str) and 0 < len(email.strip()) <= 254, 400, '请填写账号和注册邮箱。')
+    require_password_self_service(account)
     config = mail_settings()
     with LOCK:
         limit_requests(db, 'recover-ip:' + client_ip, 20, 300)
@@ -333,6 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             self.set_cookie('', 0)
             return {}
         if (method, route) == ('PUT', 'password'):
+            require_password_self_service(session['account'])
             db.execute('UPDATE users SET hash=? WHERE id=?', (new_password(b.get('password')), session['id']))
             db.execute('DELETE FROM sessions WHERE uid=? AND token<>?', (session['id'], token))
             return {}
