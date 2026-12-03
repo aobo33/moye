@@ -9,6 +9,8 @@ import os
 import re
 import secrets
 import shutil
+import smtplib
+import ssl
 import sqlite3
 import sys
 import tempfile
@@ -17,6 +19,8 @@ import time
 import unicodedata
 import uuid
 from contextlib import closing
+from email.headerregistry import Address
+from email.message import EmailMessage
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -86,6 +90,87 @@ def user_fields(body):
     require(type(avatar) is int and 1 <= avatar <= 50, 400, '请选择头像。')
     result['avatar'] = avatar
     return result
+
+
+def create_user(db, body, registration=False):
+    data = user_fields(body)
+    if registration:
+        require(data['email'], 400, '请填写找回密码使用的邮箱。')
+    require(not db.execute('SELECT 1 FROM users WHERE account=?', (data['account'],)).fetchone(), 409, '账号已存在。')
+    db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)',
+               (uuid.uuid4().hex, *data.values(), 0, new_password(body.get('password'))))
+    return {}
+
+
+def limit_requests(db, key, limit, seconds):
+    now = int(time.time())
+    db.execute('DELETE FROM attempts WHERE until<=?', (now,))
+    row = db.execute('SELECT amount FROM attempts WHERE key=?', (key,)).fetchone()
+    require(not row or row[0] < limit, 429, '操作频繁，请稍后再试。')
+    db.execute('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET amount=amount+1',
+               (key, now + seconds))
+    db.commit()
+
+
+def mail_settings():
+    path = DATA / 'smtp.json'
+    require(path.is_file(), 503, '尚未配置发件邮箱，请联系管理员。')
+    try:
+        config = json.loads(path.read_text('utf-8'))
+        require(isinstance(config, dict) and all(isinstance(config.get(k), str) and config[k] for k in ('host', 'sender')), 503, '发件邮箱配置不完整。')
+        config['mode'] = config.get('mode', 'ssl')
+        require(config['mode'] in ('ssl', 'starttls') or
+                (config['mode'] == 'local' and config['host'] in ('127.0.0.1', '::1')), 503, '发件邮箱加密设置无效。')
+        config['port'] = int(config.get('port', 465 if config['mode'] == 'ssl' else 587))
+        return config
+    except (ValueError, OSError, TypeError) as err:
+        raise Problem(503, '无法读取发件邮箱配置。') from err
+
+
+def send_password(config, user, password):
+    message = EmailMessage()
+    message['From'] = Address('墨页文档', addr_spec=config['sender'])
+    message['To'] = Address(addr_spec=user['email'])
+    message['Subject'] = '墨页文档｜登录密码重置通知'
+    message.set_content(f"尊敬的{user['name']}：\n\n您好！您的墨页文档账号已申请重置登录密码。请使用以下信息登录。\n\n"
+                        f"用户账号：{user['account']}\n用户名称：{user['name']}\n登录密码：{password}\n\n"
+                        "登录后，请在右上角用户名菜单中选择“修改密码”，设置您本人的密码。请妥善保管此邮件。"
+                        "如非本人申请，请联系系统管理员。\n\n墨页文档服务团队")
+    context = ssl.create_default_context()
+    args = (config['host'], config['port'])
+    client = smtplib.SMTP_SSL(*args, context=context, timeout=12) if config['mode'] == 'ssl' else smtplib.SMTP(*args, timeout=12)
+    with client:
+        if config['mode'] == 'starttls':
+            client.starttls(context=context)
+        if config.get('username'):
+            client.login(config['username'], config['password'])
+        client.send_message(message)
+
+
+def recover_password(db, body, client_ip):
+    account, email = body.get('account'), body.get('email')
+    require(isinstance(account, str) and 0 < len(account.strip()) <= 48 and
+            isinstance(email, str) and 0 < len(email.strip()) <= 254, 400, '请填写账号和注册邮箱。')
+    config = mail_settings()
+    with LOCK:
+        limit_requests(db, 'recover-ip:' + client_ip, 20, 300)
+        user = db.execute('SELECT * FROM users WHERE account=?', (account.strip(),)).fetchone()
+        if not user or not user['email'] or user['email'].casefold() != email.strip().casefold():
+            return {}
+        limit_requests(db, 'recover:' + user['id'], 1, 60)
+    password = secrets.token_urlsafe(15)
+    password_hash = new_password(password)
+    try:
+        send_password(config, user, password)
+    except (OSError, smtplib.SMTPException, ValueError, KeyError) as err:
+        raise Problem(503, '邮件发送失败，原密码仍可使用。请稍后重试或联系管理员。') from err
+    with LOCK, db:
+        updated = db.execute('UPDATE users SET hash=? WHERE id=? AND hash=? AND email=? AND account=?',
+                             (password_hash, user['id'], user['hash'], user['email'], user['account']))
+        require(updated.rowcount == 1, 409, '账号资料已变更，请重新申请找回密码。')
+        db.execute('DELETE FROM sessions WHERE uid=?', (user['id'],))
+        db.execute('DELETE FROM attempts WHERE key=?', (user['account'].lower(),))
+    return {}
 
 
 def workspace_valid(w):
@@ -189,9 +274,13 @@ class Handler(BaseHTTPRequestHandler):
                 require(0 < size <= MAX_BODY, 413, '保存内容超过大小限制。')
                 body = json.loads(self.rfile.read(size))
                 require(isinstance(body, dict), 400, '请求内容无效。')
-            with LOCK, closing(sqlite3.connect(DATA / 'accounts.sqlite3')) as db, db:
+            with closing(sqlite3.connect(DATA / 'accounts.sqlite3')) as db:
                 db.row_factory = sqlite3.Row
-                result = self.api(db, path[10:], body)
+                if self.command == 'POST' and path == '/moye/api/recover':
+                    result = recover_password(db, body, self.client_address[0])
+                else:
+                    with LOCK, db:
+                        result = self.api(db, path[10:], body)
             self.send_data(200, result)
         except Problem as e:
             self.send_data(e.code, {'error': e.message})
@@ -215,6 +304,9 @@ class Handler(BaseHTTPRequestHandler):
             return {k: u[k] for k in FIELDS.split(',')}
         if (method, route) == ('GET', 'session'):
             return {'user': public(session) if session else None}
+        if (method, route) == ('POST', 'register'):
+            limit_requests(db, 'register:' + self.client_address[0], 20, 300)
+            return create_user(db, b, registration=True)
         if (method, route) == ('POST', 'login'):
             account, password = b.get('account'), b.get('password')
             require(isinstance(account, str) and len(account) <= 48 and isinstance(password, str) and len(password) <= 128, 400, '登录信息格式无效。')
@@ -254,10 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == 'users' and method == 'GET':
             return {'users': [dict(u) for u in db.execute(f'SELECT {FIELDS} FROM users ORDER BY admin DESC, account')]}
         if route == 'users' and method == 'POST':
-            data = user_fields(b)
-            require(not db.execute('SELECT 1 FROM users WHERE account=?', (data['account'],)).fetchone(), 409, '账号已存在。')
-            db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)', (uuid.uuid4().hex, *data.values(), 0, new_password(b.get('password'))))
-            return {}
+            return create_user(db, b)
         target = db.execute('SELECT * FROM users WHERE id=?', (route.split('/')[-1],)).fetchone()
         require(target, 404, '用户不存在。')
         if method == 'DELETE':

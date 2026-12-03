@@ -7,6 +7,7 @@
   const DEFAULT_FOLDER_ID = 'default';
   const MAX_FILE_SIZE = 8 * 1024 * 1024;
   const icons = {
+    guide: '<path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14M5 9h4m6 0h4M5 12h4m6 0h4"/>',
     edit: '<path d="M12 20H4V4h10M15 4l5 5M9 15l1-5L18 2l4 4-8 8z"/>',
     code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
     convert: '<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>',
@@ -424,6 +425,37 @@
     container.content.append(fragment.cloneNode(true));
     return container.innerHTML;
   }
+  function displayPreview(preview, fragment) {
+    fragment.querySelectorAll('img').forEach((img) => {
+      const src = img.getAttribute('src') || '';
+      if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) return;
+      const placeholder = document.createElement('div');
+      placeholder.className = 'external-image';
+      const label = document.createElement('span');
+      label.textContent = img.alt || '外部图片';
+      placeholder.append(label);
+      if (/^https?:\/\//i.test(src)) {
+        const load = document.createElement('button');
+        load.textContent = '加载外部图片';
+        load.title = '将请求图片所在网站：' + src;
+        load.addEventListener('click', () => { img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
+        placeholder.append(load);
+      } else {
+        const hint = document.createElement('span');
+        hint.textContent = '请通过工具栏导入本地图片';
+        placeholder.append(hint);
+      }
+      img.replaceWith(placeholder);
+    });
+    const previousScroll = preview.scrollTop;
+    preview.replaceChildren(fragment);
+    preview.scrollTop = previousScroll;
+    preview.querySelectorAll('pre code').forEach((block) => {
+      const language = (block.className.match(/language-([\w+-]+)/) || [])[1];
+      const mode = { js: 'javascript', javascript: 'javascript', ts: 'text/typescript', typescript: 'text/typescript', json: 'application/json', html: 'htmlmixed', css: 'css', python: 'python', bash: 'shell', sh: 'shell', sql: 'sql' }[language];
+      if (mode && CodeMirror.runMode) CodeMirror.runMode(block.textContent, mode, block);
+    });
+  }
   function renderMarkdown() {
     const markdown = editor.cm.getValue();
     try {
@@ -447,36 +479,8 @@
       });
       htmlResult = htmlFromFragment(fragment);
       sourceEditor.setValue(htmlResult);
-      fragment.querySelectorAll('img').forEach((img) => {
-        const src = img.getAttribute('src') || '';
-        if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) return;
-        const placeholder = document.createElement('div');
-        placeholder.className = 'external-image';
-        const label = document.createElement('span');
-        label.textContent = img.alt || '外部图片';
-        placeholder.append(label);
-        if (/^https?:\/\//i.test(src)) {
-          const load = document.createElement('button');
-          load.textContent = '加载外部图片';
-          load.title = '将请求图片所在网站：' + src;
-          load.addEventListener('click', () => { img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
-          placeholder.append(load);
-        } else {
-          const hint = document.createElement('span');
-          hint.textContent = '请通过工具栏导入本地图片';
-          placeholder.append(hint);
-        }
-        img.replaceWith(placeholder);
-      });
       const preview = $('#markdown-preview');
-      const previousScroll = preview.scrollTop;
-      preview.replaceChildren(fragment);
-      preview.scrollTop = previousScroll;
-      preview.querySelectorAll('pre code').forEach((block) => {
-        const language = (block.className.match(/language-([\w+-]+)/) || [])[1];
-        const mode = { js: 'javascript', javascript: 'javascript', ts: 'text/typescript', typescript: 'text/typescript', json: 'application/json', html: 'htmlmixed', css: 'css', python: 'python', bash: 'shell', sh: 'shell', sql: 'sql' }[language];
-        if (mode && CodeMirror.runMode) CodeMirror.runMode(block.textContent, mode, block);
-      });
+      displayPreview(preview, fragment);
       if (!markdown.trim()) preview.innerHTML = '<div class="preview-empty"><h2>从第一句话开始</h2><p>在编辑区输入 Markdown，预览会出现在这里。</p></div>';
       const chars = Array.from(markdown).length;
       $('#character-count').textContent = chars.toLocaleString('zh-CN') + ' 字符';
@@ -512,14 +516,14 @@
     const converter = view === 'html-markdown';
     $('#editor-view').classList.toggle('active', !converter);
     $('#converter-view').classList.toggle('active', converter);
-    const labels = { editor: '文档编辑', 'markdown-html': 'Markdown 转 HTML', 'html-markdown': 'HTML 转 Markdown' };
+    const labels = { editor: '文档编辑', 'html-markdown': 'HTML 转 Markdown' };
     $('#view-title').textContent = labels[view];
     $$('.nav-item').forEach((button) => {
       button.classList.toggle('active', button.dataset.view === view);
       if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    if (!converter) setOutput(view === 'markdown-html' ? 'source' : 'preview');
+    if (!converter) setOutput('preview');
     refreshEditors();
   }
   function format(type) {
@@ -879,7 +883,7 @@
     if (setup) setup();
   }
   function showHelp() {
-    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「打开文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，文档自动保存到用户名菜单「存储设置」所示的位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p><h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
+    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，文档自动保存到用户名菜单「存储设置」所示的位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p><h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
   }
   function showFolderForm(id = null) {
     const folder = state.folders.find((item) => item.id === id);
@@ -1023,7 +1027,41 @@
     $('#move-document').addEventListener('click', () => { if (activeDoc()) showMoveDocument(activeDoc().id); });
     $('#mobile-library-button').addEventListener('click', () => setLibraryOpen(!document.body.classList.contains('library-open')));
     ['#close-library', '#library-backdrop'].forEach((selector) => $(selector).addEventListener('click', () => setLibraryOpen(false)));
-    ['#open-file', '#sidebar-import'].forEach((selector) => $(selector).addEventListener('click', () => chooseFile()));
+    $('#open-file').addEventListener('click', () => chooseFile());
+    $('#format-guide').addEventListener('click', () => {
+      showDialog('欢迎使用墨页', `
+        <div class="guide-panes">
+          <section class="guide-pane"><label for="guide-source">Markdown 源码</label>
+            <textarea id="guide-source" spellcheck="false"></textarea></section>
+          <section class="guide-pane" aria-labelledby="guide-preview-title"><h3 id="guide-preview-title">HTML 实时预览</h3>
+            <article class="markdown-content format-guide-content" tabindex="0"></article></section>
+        </div>`, () => {
+        const source = $('#guide-source');
+        const preview = $('.format-guide-content');
+        const syncedPositions = new Map();
+        function syncPanes(from, to) {
+          const range = from.scrollHeight - from.clientHeight;
+          if (range <= 0) return;
+          const fraction = Math.max(0, Math.min(1, from.scrollTop / range));
+          to.scrollTop = fraction * (to.scrollHeight - to.clientHeight);
+          syncedPositions.set(to, to.scrollTop);
+        }
+        for (const [from, to] of [[source, preview], [preview, source]]) {
+          from.addEventListener('scroll', () => {
+            const expected = syncedPositions.get(from);
+            syncedPositions.delete(from);
+            if (from.scrollTop !== expected) syncPanes(from, to);
+          }, {passive: true});
+        }
+        const render = () => {
+          displayPreview(preview, safeFragment(marked.parse(source.value, {gfm: true, breaks: true})));
+          syncPanes(source, preview);
+        };
+        source.value = welcome;
+        source.addEventListener('input', render);
+        render();
+      });
+    });
     $('#converter-open').addEventListener('click', () => chooseFile('.html,.htm,text/html'));
     $('#file-input').addEventListener('change', (event) => importFile(event.target.files[0]));
     $('#document-title').addEventListener('change', renameDocument);

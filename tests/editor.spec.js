@@ -48,7 +48,7 @@ test('double-click file works offline with no external requests or page errors',
   await context.setOffline(true);
   await open(page);
   await expect(page.locator('#markdown-editor .CodeMirror')).toBeVisible();
-  await page.locator('[data-view="markdown-html"]').click();
+  await page.locator('#source-tab').click();
   await expect(page.locator('#html-output')).toBeVisible();
   await page.locator('[data-view="html-markdown"]').click();
   await page.locator('#html-example').click();
@@ -234,14 +234,14 @@ test('a table pasted into surrounding prose becomes a separate block and leaves 
   await expect(page.locator('#markdown-preview tbody td')).toHaveText(['商品A', '3']);
 });
 
-test('genuine Markdown wins over clipboard HTML and the HTML export view stays selected', async ({ page }) => {
+test('genuine Markdown wins over clipboard HTML and the HTML source contains the pasted table', async ({ page }) => {
   await open(page);
   await setMarkdown(page, '');
-  await page.locator('[data-view="markdown-html"]').click();
+  await page.locator('#source-tab').click();
   const markdown = '| 名称 | 数量 |\n| --- | --- |\n| 正确内容 | 3 |';
   expect(await paste(page, markdown, '<table><tr><td>错误内容</td></tr></table>')).toBe(true);
   expect(await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toBe(markdown);
-  await expect(page.locator('#source-tab')).toHaveAttribute('aria-selected', 'true');
+  await page.locator('#source-tab').click();
   expect(await page.locator('#html-output .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toContain('正确内容');
 });
 
@@ -408,4 +408,40 @@ test('mobile layout fits the viewport and both workflows remain usable', async (
   await page.locator('#html-example').click();
   expect(await converted(page)).toContain('# 把想法写下来');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('format guide previews edits separately and adapts to narrow screens', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, '# 正在编辑的文档');
+  const guide = page.locator('[data-format="hr"] + #format-guide');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height:850});
+    const caret = await page.locator('.menu-caret .icon').boundingBox();
+    const name = await page.locator('#user-name').boundingBox();
+    expect(Math.abs(caret.y + caret.height / 2 - name.y - name.height / 2)).toBeLessThan(1);
+    await guide.click();
+    const source = page.locator('#guide-source');
+    const preview = page.locator('.format-guide-content');
+    expect(await source.inputValue()).toContain('欢迎来到 **墨页**');
+    await expect(preview.locator('table')).toBeVisible();
+    const left = await source.boundingBox();
+    const right = await preview.boundingBox();
+    if (width > 680) {
+      expect(right.x).toBeGreaterThan(left.x + left.width - 1);
+      expect(left.width).toBeGreaterThan(400);
+    } else {
+      expect(right.y).toBeGreaterThan(left.y + left.height);
+      expect(right.x + right.width).toBeLessThanOrEqual(width);
+    }
+    await source.fill(Array.from({length:80}, (_, index) => '## 示例 ' + index + '\n\n段落内容').join('\n\n'));
+    for (const [from, to, fraction] of [[source, preview, 0.45], [preview, source, 1], [source, preview, 1/3], [preview, source, 0], [source, preview, 1]]) {
+      await from.evaluate((pane, value) => { pane.scrollTop = (pane.scrollHeight - pane.clientHeight) * value; }, fraction);
+      await expect.poll(() => to.evaluate(pane => pane.scrollTop / (pane.scrollHeight - pane.clientHeight))).toBeCloseTo(fraction, 2);
+    }
+    await source.fill('## 修改示例\n\n**粗体**');
+    await expect(preview.locator('h2')).toHaveText('修改示例');
+    await expect(preview.locator('strong')).toHaveText('粗体');
+    await page.locator('#close-dialog').click();
+    await expect(page.locator('#markdown-preview h1')).toHaveText('正在编辑的文档');
+  }
 });

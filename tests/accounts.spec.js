@@ -22,7 +22,7 @@ async function login(page, account='aoboadmin', pwd=adminPass) {
   await page.goto(url);
   await page.locator('#login-account').fill(account);
   await page.locator('#login-password').fill(pwd);
-  await page.locator('#login-form button').click();
+  await page.locator('#login-form button[type=submit]').click();
   await expect(page.locator('#user-name')).toBeVisible();
 }
 async function menu(page, action) { await page.locator('#user-button').click(); await page.locator(action).click(); }
@@ -78,7 +78,7 @@ test('administrator manages profiles, avatars, login credentials and deletion',a
     expect((await other.request.get(url+'api/users',{headers:{'X-Moye-User':user.id}})).status()).toBe(403);
     await menu(other,'#user-password'); await other.locator('#new-password').fill('changed-secret'); await other.locator('#repeat-password').fill('changed-secret'); await other.locator('#password-form button').click();
     await menu(other,'#user-exit');
-    await other.locator('#login-account').fill('reader'); await other.locator('#login-password').fill('test-password'); await other.locator('#login-form button').click();
+    await other.locator('#login-account').fill('reader'); await other.locator('#login-password').fill('test-password'); await other.locator('#login-form button[type=submit]').click();
     await expect(other.locator('#login-error')).toContainText('账号或密码错误');
     await login(other,'reader','changed-secret');
     await row.locator('.edit-user').click(); await page.locator('#field-name').fill('新名称'); await page.locator('#field-account').fill('reader2'); await page.locator('#field-password').fill('reset-password');
@@ -153,4 +153,84 @@ test('local edits preserve an externally changed file and stay available to down
   expect(await page.evaluate(async()=> (await (await (await window.showDirectoryPicker()).getFileHandle('现场记录.md')).getFile()).text())).toBe('外部修改');
   const pending=page.waitForEvent('download'); await page.locator('#save-markdown').click();
   expect(await readFile(await (await pending).path(),'utf8')).toBe('尚未保存的本页修改');
+});
+
+test('registration and password recovery deliver a usable password only to the matching mailbox', async ({page,request}) => {
+  const net = require('node:net');
+  const {writeFile} = require('node:fs/promises');
+  const messages = [];
+  let rejectMail = false;
+  const mailbox = net.createServer(socket => {
+    socket.setEncoding('utf8');
+    socket.write('220 localhost test mailbox\r\n');
+    let buffer = '', data = null;
+    socket.on('data', chunk => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf('\r\n')) >= 0) {
+        const line = buffer.slice(0,end);
+        buffer = buffer.slice(end + 2);
+        if (data !== null) {
+          if (line !== '.') { data.push(line); continue; }
+          messages.push(data.join('\r\n'));
+          data = null;
+        } else if (line.toUpperCase() === 'DATA') {
+          if (rejectMail) { socket.write('451 Temporary failure\r\n'); continue; }
+          data = []; socket.write('354 Send message\r\n'); continue;
+        } else if (line.toUpperCase() === 'QUIT') {
+          socket.end('221 Bye\r\n'); return;
+        }
+        socket.write('250 OK\r\n');
+      }
+    });
+  });
+  mailbox.listen(0,'127.0.0.1');
+  await once(mailbox,'listening');
+  const post = (route,data) => request.post(url+'api/'+route,{headers:{'X-Moye-Request':'1'},data});
+  const account='self_service', email='writer@example.test', password='original-pass';
+  try {
+    await page.goto(url);
+    await page.locator('#register-link').click();
+    await expect(page.locator('.avatar-list button')).toHaveCount(50);
+    await page.locator('.avatar-list button').nth(7).click();
+    for (const [field,text] of Object.entries({account,name:'林墨',email,phone:'13800000000',password})) await page.locator('#field-'+field).fill(text);
+    await page.locator('#user-form .button-primary').click();
+    await expect(page.locator('#login-error')).toContainText('注册成功');
+    const original = await post('login',{account,password});
+    expect((await original.json()).user).toMatchObject({admin:0,avatar:8});
+    expect((await post('recover',{account,email})).status()).toBe(503);
+    const config={host:'127.0.0.1',mode:'local',port:mailbox.address().port,sender:'moye@example.test'};
+    await writeFile(path.join(root,'smtp.json'), JSON.stringify(config));
+    await post('recover',{account,email:'other@example.test'});
+    expect(messages).toHaveLength(0);
+    await page.locator('#recover-link').click();
+    await page.locator('#recover-email').fill(email);
+    await page.locator('#recover-form button').click();
+    await expect(page.locator('#login-error')).toContainText('请查收');
+    expect(messages).toHaveLength(1);
+    const decoded = require('node:child_process').execFileSync('python3',['-c',
+      'import sys,email,json; from email.policy import default; m=email.message_from_bytes(sys.stdin.buffer.read(),policy=default); print(json.dumps([str(m["To"]),str(m["Subject"]),m.get_content()]))'
+    ],{input:messages[0],encoding:'utf8'});
+    const [to,subject,body] = JSON.parse(decoded);
+    expect(to).toBe(email);
+    expect(subject).toContain('墨页文档');
+    expect(body).toContain('用户账号：'+account);
+    expect(body).toContain('用户名称：林墨');
+    const generated = body.match(/登录密码：([^\s]+)/)[1];
+    expect((await post('login',{account,password})).status()).toBe(401);
+    await login(page,account,generated);
+    await page.locator('#new-document').click();
+    await page.getByRole('button',{name:'Markdown格式说明'}).click();
+    await expect(page.getByRole('dialog',{name:'欢迎使用墨页'}).locator('table')).toBeVisible();
+    await page.locator('#close-dialog').click();
+    await expect(page.locator('#document-title')).toHaveValue('未命名文档');
+    const fallback = {account:'delivery_failure', name:'沈宁', email:'mail@example.test', avatar:2, password};
+    expect((await post('register',fallback)).status()).toBe(200);
+    rejectMail = true;
+    expect((await post('recover',fallback)).status()).toBe(503);
+    expect((await post('login',fallback)).status()).toBe(200);
+  } finally {
+    await new Promise(resolve => mailbox.close(resolve));
+    await rm(path.join(root,'smtp.json'),{force:true});
+  }
 });

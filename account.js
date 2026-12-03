@@ -114,10 +114,11 @@
       };
     }
   }
-  function userForm(item) {
+  function userForm(item, registering = false) {
     const info = item || {account:'',name:'',email:'',phone:'',avatar:1};
     const fields = [['account','用户账号','text',48],['name','真实名称','text',80],['email','邮箱','email',254],['phone','手机号','tel',32],['password',item ? '新密码（留空保留原密码）':'密码','password',128]];
-    dialog(item ? '修改用户' : '新增用户','<button id="back-users" class="account-back">‹ 返回用户列表</button><form class="account-form" id="user-form"><div class="account-grid">' + fields.map(([key,label,type,max]) => '<div><label for="field-' + key + '">' + label + '</label><input id="field-' + key + '" name="' + key + '" class="dialog-input" type="' + type + '" maxlength="' + max + '" value="' + esc(info[key] || '') + '" ' + (key === 'password' ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="off"') + (['account','name'].includes(key) || (!item && key === 'password') ? ' required' : '') + (item?.admin && key === 'account' ? ' readonly' : '') + '></div>').join('') + '</div><label>选择头像</label><div class="avatar-list" role="group" aria-label="选择头像"></div><div class="dialog-buttons"><button class="button button-primary">保存用户</button></div></form>');
+    const back = registering ? '' : '<button id="back-users" class="account-back">‹ 返回用户列表</button>';
+    dialog(registering ? '用户注册' : item ? '修改用户' : '新增用户',back + '<form class="account-form" id="user-form"><div class="account-grid">' + fields.map(([key,label,type,max]) => '<div><label for="field-' + key + '">' + label + '</label><input id="field-' + key + '" name="' + key + '" class="dialog-input" type="' + type + '" maxlength="' + max + '" value="' + esc(info[key] || '') + '" ' + (key === 'password' ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="off"') + (['account','name'].includes(key) || (registering && key === 'email') || (!item && key === 'password') ? ' required' : '') + (item?.admin && key === 'account' ? ' readonly' : '') + '></div>').join('') + '</div><label>选择头像</label><div class="avatar-list" role="group" aria-label="选择头像"></div><div class="dialog-buttons"><button class="button button-primary">' + (registering ? '注册账号' : '保存用户') + '</button></div></form>');
     let avatar = info.avatar;
     const kinds = ['人物','动物','花草','山水','星空'];
     for (let i=1; i<=50; i++) {
@@ -128,11 +129,33 @@
       button.onclick = () => { $('.avatar-list [aria-pressed="true"]').setAttribute('aria-pressed','false'); avatar=i; button.setAttribute('aria-pressed','true'); };
       $('.avatar-list').append(button);
     }
-    $('#back-users').onclick = guarded(admin);
+    if (!registering) $('#back-users').onclick = guarded(admin);
     $('#user-form').onsubmit = guarded(async () => {
       const values = Object.fromEntries(new FormData($('#user-form')));
+      if (registering) {
+        await api('register','POST',{...values,avatar});
+        finishLoginForm(values.account, '注册成功，请使用新账号登录。');
+        return;
+      }
       await api(item ? 'users/'+item.id : 'users',item ? 'PUT' : 'POST',{...values,avatar});
       await admin();
+    });
+  }
+
+  function finishLoginForm(account, message) {
+    panel.close();
+    $('#login-account').value = account;
+    $('#login-password').value = '';
+    $('#login-error').textContent = message;
+    $('#login-password').focus();
+  }
+  function recoverPassword() {
+    dialog('找回密码', '<form id="recover-form" class="account-form"><label for="recover-account">账号</label><input id="recover-account" class="dialog-input" autocomplete="username" maxlength="48" required><label for="recover-email">注册邮箱</label><input type="email" id="recover-email" class="dialog-input" autocomplete="email" maxlength="254" required><div class="dialog-buttons"><button class="button button-primary">发送新密码</button></div></form>');
+    $('#recover-account').value = $('#login-account').value;
+    $('#recover-form').onsubmit = guarded(async () => {
+      const account = $('#recover-account').value.trim();
+      await api('recover', 'POST', {account, email:$('#recover-email').value.trim()});
+      finishLoginForm(account, '如账号与邮箱匹配，新密码将发送至注册邮箱，请查收。');
     });
   }
 
@@ -198,6 +221,8 @@
     panel = document.createElement('dialog');
     panel.className = 'account-panel'; panel.setAttribute('aria-labelledby','account-heading'); document.body.append(panel);
     panel.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    $('#register-link').onclick = guarded(() => userForm(null, true));
+    $('#recover-link').onclick = guarded(recoverPassword);
     $('#login-form').onsubmit = guarded(async () => {
       $('#login-error').textContent = '';
       const result = await api('login','POST',{account:$('#login-account').value.trim(),password:$('#login-password').value});
@@ -212,10 +237,10 @@
     if (guestFlag()) return guest();
     if (location.protocol !== 'file:') {
       busy = true;
-      $('#login-form button').disabled = $('#guest-login').disabled = true;
+      $('#login-form button[type=submit]').disabled = $('#guest-login').disabled = true;
       try { user = (await api('session')).user; if (user) await signedIn(); }
       catch (e) { error(e); }
-      finally { busy = false; $('#login-form button').disabled = $('#guest-login').disabled = false; }
+      finally { busy = false; $('#login-form button[type=submit]').disabled = $('#guest-login').disabled = false; }
     }
   }
   window.MoyeAccount = {start};
