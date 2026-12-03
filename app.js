@@ -72,6 +72,7 @@
   let dirty = false;
   let conversionDirty = false;
   let syncScroll = true;
+  let outlineScrollTop = null;
   let isSwitching = false;
   let importedHTMLName = '';
 
@@ -456,10 +457,63 @@
       if (mode && CodeMirror.runMode) CodeMirror.runMode(block.textContent, mode, block);
     });
   }
+  function documentFragment(markdown) {
+    const options = {...marked.defaults, gfm: true, breaks: true};
+    const tokens = marked.lexer(markdown, options);
+    const lines = new WeakMap();
+    let offset = 0;
+    for (const token of tokens) {
+      const start = markdown.indexOf(token.raw, offset);
+      if (start < 0) continue;
+      if (token.type === 'heading') lines.set(token, editor.cm.posFromIndex(start).line);
+      offset = start + token.raw.length;
+    }
+    const renderer = new marked.Renderer(options);
+    renderer.heading = function(token) {
+      const line = lines.get(token);
+      const attribute = line === undefined ? '' : ' data-moye-source-line="' + line + '"';
+      return '<h' + token.depth + attribute + '>' + this.parser.parseInline(token.tokens) + '</h' + token.depth + '>\n';
+    };
+    return safeFragment(marked.parser(tokens, {...options, renderer}));
+  }
+
+  function updateOutline(fragment) {
+    const list = $('#outline-list');
+    const entries = document.createDocumentFragment();
+    for (const heading of fragment.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+      const line = heading.hasAttribute('data-moye-source-line') ? Number(heading.dataset.moyeSourceLine) : -1;
+      heading.removeAttribute('data-moye-source-line');
+      const depth = Number(heading.tagName.substring(1));
+      if (depth > 5) continue;
+      const button = document.createElement('button');
+      button.textContent = heading.textContent.trim() || '未命名标题';
+      button.style.setProperty('--depth', String(depth - 1));
+      button.addEventListener('click', () => {
+        setOutput('preview');
+        const preview = $('#markdown-preview');
+        const cm = editor.cm;
+        if (Number.isInteger(line) && line >= 0 && line < cm.lineCount()) {
+          cm.scrollTo(null, cm.heightAtLine(line, 'local'));
+          outlineScrollTop = cm.getScrollInfo().top;
+        }
+        preview.scrollTop += heading.getBoundingClientRect().top - preview.getBoundingClientRect().top - 8;
+        list.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        button.setAttribute('aria-current', 'location');
+      });
+      entries.append(button);
+    }
+    if (!entries.childElementCount) {
+      const empty = document.createElement('p');
+      empty.textContent = '暂无标题';
+      entries.append(empty);
+    }
+    list.replaceChildren(entries);
+  }
   function renderMarkdown() {
     const markdown = editor.cm.getValue();
     try {
-      const fragment = safeFragment(marked.parse(markdown, { gfm: true, breaks: true }));
+      const fragment = documentFragment(markdown);
+      updateOutline(fragment);
       const slugs = new Map();
       const anchorMap = new Map();
       fragment.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((heading, index) => {
@@ -493,6 +547,11 @@
   function syncPreview() {
     if (!syncScroll || currentView === 'html-markdown') return;
     const info = editor.cm.getScrollInfo();
+    if (outlineScrollTop !== null) {
+      const jumped = info.top === outlineScrollTop;
+      outlineScrollTop = null;
+      if (jumped) return;
+    }
     const ratio = info.height > info.clientHeight ? info.top / (info.height - info.clientHeight) : 0;
     if (outputView === 'source') {
       const output = sourceEditor.getScrollInfo();
@@ -526,7 +585,7 @@
     if (!converter) setOutput('preview');
     refreshEditors();
   }
-  function format(type) {
+  function format(type, level) {
     if (!activeDoc()) return;
     const cm = editor.cm;
     const selected = cm.getSelection();
@@ -540,14 +599,23 @@
       cm.setSelection(cm.posFromIndex(start + before.length), cm.posFromIndex(start + before.length + (selected || fallback).length));
       return;
     }
-    const prefixes = { heading: '## ', quote: '> ', list: '- ', ordered: '1. ', task: '- [ ] ' };
+    if (!selected && (type === 'list' || type === 'ordered')) {
+      const template = type === 'list' ? '- Item 1\n    - Item 1.1\n- Item 2' : '1. Item 1\n    1. Item 1.1\n2. Item 2';
+      const cursor = cm.getCursor();
+      const line = cm.getLine(cursor.line);
+      const before = line.slice(0, cursor.ch).trim() ? '\n\n' : '';
+      const after = line.slice(cursor.ch).trim() ? '\n\n' : '';
+      cm.replaceSelection(before + template + after, 'end', '+input');
+      return;
+    }
+    const prefixes = { heading: type === 'heading' ? '#'.repeat(level) + ' ' : '', quote: '> ', list: '- ', ordered: '1. ', task: '- [ ] ' };
     if (prefixes[type]) {
       const start = cm.getCursor('from').line;
       let end = cm.getCursor('to').line;
       if (end > start && cm.getCursor('to').ch === 0) end--;
       cm.operation(() => {
         for (let line = start; line <= end; line++) {
-          if (type === 'heading') cm.replaceRange('## ' + cm.getLine(line).replace(/^#{1,6}\s+/, ''), { line, ch: 0 }, { line, ch: cm.getLine(line).length });
+          if (type === 'heading') cm.replaceRange(prefixes.heading + cm.getLine(line).replace(/^ {0,3}#{1,6}(?:\s+|$)/, ''), { line, ch: 0 }, { line, ch: cm.getLine(line).length });
           else cm.replaceRange(type === 'ordered' ? (line - start + 1) + '. ' : prefixes[type], { line, ch: 0 });
         }
       });
@@ -1072,6 +1140,19 @@
     $$('.format-toolbar [data-format]').forEach((button) => {
       button.addEventListener('mousedown', (event) => event.preventDefault());
       button.addEventListener('click', () => format(button.dataset.format));
+    });
+    $('#heading-level').addEventListener('change', event => {
+      format('heading', Number(event.target.value));
+      event.target.value = '';
+    });
+    $('#outline-toggle').addEventListener('click', event => {
+      const collapsed = $('#document-outline').classList.toggle('collapsed');
+      const toggle = event.currentTarget;
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      toggle.title = collapsed ? '展开文档目录' : '收起文档目录';
+      toggle.setAttribute('aria-label', toggle.title);
+      $('#outline-list').hidden = collapsed;
+      refreshEditors();
     });
     $('#preview-tab').addEventListener('click', () => setOutput('preview'));
     $('#source-tab').addEventListener('click', () => setOutput('source'));

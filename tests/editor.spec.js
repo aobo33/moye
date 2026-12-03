@@ -445,3 +445,46 @@ test('format guide previews edits separately and adapts to narrow screens', asyn
     await expect(page.locator('#markdown-preview h1')).toHaveText('正在编辑的文档');
   }
 });
+
+test('heading selector and list buttons insert the requested Markdown', async ({page}) => {
+  await open(page);
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  await setMarkdown(page, '编辑标题');
+  for (const level of [1, 2, 3, 4, 5]) {
+    await page.getByLabel('选择标题级别').selectOption(String(level));
+    expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe('#'.repeat(level) + ' 编辑标题');
+    await expect(page.locator('#markdown-preview h' + level)).toHaveText('编辑标题');
+  }
+  for (const [action, tag, template] of [
+    ['插入无序列表','ul','- Item 1\n    - Item 1.1\n- Item 2'],
+    ['插入有序列表','ol','1. Item 1\n    1. Item 1.1\n2. Item 2']
+  ]) {
+    await setMarkdown(page, '');
+    await page.getByRole('button',{name:action,exact:true}).click();
+    expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe(template);
+    await expect(page.locator('#markdown-preview '+tag+' '+tag+' li')).toHaveText('Item 1.1');
+  }
+});
+
+test('document outline navigates distinct headings in focus mode and updates on edits', async ({page}) => {
+  await open(page);
+  const outline = page.locator('#outline-list');
+  const paragraphs = '正文。\n\n'.repeat(55);
+  await setMarkdown(page,'# 开始\n\n## 重复\n\n'+paragraphs+'### 三级\n\n#### 四级\n\n##### 重复\n\n###### 六级\n\n```md\n# 代码示例\n```\n\n'+paragraphs);
+  await expect(outline.locator('button')).toHaveText(['开始','重复','三级','四级','重复']);
+  await page.locator('#focus-button').click();
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:850});
+    await page.getByRole('button',{name:'收起文档目录'}).click();
+    await expect(outline).toBeHidden();
+    await page.getByRole('button',{name:'展开文档目录'}).click();
+    await page.locator('#source-tab').click();
+    await outline.getByText('重复',{exact:true}).last().click();
+    await expect(page.locator('#preview-tab')).toHaveAttribute('aria-selected','true');
+    await expect.poll(()=>page.locator('#markdown-preview h5').evaluate(heading => Math.abs(heading.getBoundingClientRect().top-heading.parentElement.getBoundingClientRect().top-8))).toBeLessThan(2);
+    expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el => el.CodeMirror.getScrollInfo().top)).toBeGreaterThan(0);
+    await outline.getByText('开始',{exact:true}).click();
+  }
+  await setMarkdown(page,'普通正文');
+  await expect(outline).toHaveText('暂无标题');
+});
