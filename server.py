@@ -77,7 +77,7 @@ def initialize():
             if initial is None:
                 raise Problem(400, '首次启动请设置 MOYE_INITIAL_ADMIN_PASSWORD。')
             password_hash = new_password(initial)
-            db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)', (uuid.uuid4().hex, 'aoboadmin', '系统管理员', '', '', 1, 1, password_hash))
+            db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)', (uuid.uuid4().hex, 'admin', '系统管理员', '', '', 1, 1, password_hash))
 
 
 def user_fields(body):
@@ -364,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         if method == 'PUT':
             data = user_fields(b)
-            require(not target['admin'] or data['account'] == 'aoboadmin', 400, '系统管理员账号固定为 aoboadmin。')
+            require(not target['admin'] or data['account'] == target['account'], 400, '系统管理员的登录账号不可修改。')
             require(not db.execute('SELECT 1 FROM users WHERE account=? AND id<>?', (data['account'], target['id'])).fetchone(), 409, '账号已存在。')
             if b.get('password'):
                 db.execute('UPDATE users SET hash=? WHERE id=?', (new_password(b['password']), target['id']))

@@ -18,7 +18,7 @@ test.afterAll(async () => {
   if (server?.exitCode === null) { const done=once(server,'exit'); server.kill(); await done; }
   if(root) await rm(root,{recursive:true,force:true});
 });
-async function login(page, account='aoboadmin', pwd=adminPass) {
+async function login(page, account='admin', pwd=adminPass) {
   await page.goto(url);
   await page.locator('#login-account').fill(account);
   await page.locator('#login-password').fill(pwd);
@@ -27,7 +27,7 @@ async function login(page, account='aoboadmin', pwd=adminPass) {
 }
 async function menu(page, action) { await page.locator('#user-button').click(); await page.locator(action).click(); }
 async function createUser(request, name) {
-  const signed=await request.post(url+'api/login',{headers:{'X-Moye-Request':'1'},data:{account:'aoboadmin',password:adminPass}});
+  const signed=await request.post(url+'api/login',{headers:{'X-Moye-Request':'1'},data:{account:'admin',password:adminPass}});
   const {user}=await signed.json();
   const response=await request.post(url+'api/users',{headers:{'X-Moye-Request':'1','X-Moye-User':user.id},data:{account:name,name,email:'',phone:'',avatar:11,password:'test-password'}});
   expect(response.status()).toBe(200);
