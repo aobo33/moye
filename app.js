@@ -7,7 +7,6 @@
   const DEFAULT_FOLDER_ID = 'default';
   const MAX_FILE_SIZE = 8 * 1024 * 1024;
   const icons = {
-    guide: '<path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14M5 9h4m6 0h4M5 12h4m6 0h4"/>',
     edit: '<path d="M12 20H4V4h10M15 4l5 5M9 15l1-5L18 2l4 4-8 8z"/>',
     code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
     convert: '<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>',
@@ -29,6 +28,10 @@
     quote: '<path d="M4 6h6v7H5c0 3 2 4 4 5M14 6h6v7h-5c0 3 2 4 4 5"/>',
     list: '<path d="M9 6h12M9 12h12M9 18h12M3 6h.01M3 12h.01M3 18h.01"/>',
     ordered: '<path d="M10 6h11M10 12h11M10 18h11M3 3h1v6M3 9h3M3 14c3-3 4 1 1 3l-1 2h3"/>',
+    align: '<path d="M3 5h18M3 10h11M3 15h18M3 20h11"/>',
+    timeline: '<path d="M6 2v3m0 5v4m0 5v3M12 7h9m-9 10h7"/><circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/>',
+    tabs: '<path d="M3 9V5h7l2 4m1-4h6l2 4M3 9h18v11H3z"/>',
+    accordion: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18m-14-5 2 2 2-2m-3 8 2 2-2 2m6-11h3m-3 9h3"/>',
     check: '<rect x="3" y="5" width="14" height="15" rx="2"/><path d="m7 10 4 4L21 4"/>',
     link: '<path d="m10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(2 1) scale(.9)"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',
@@ -50,7 +53,10 @@
   }
   fillIcons();
 
-  const welcome = '# 给想法，一个安静的地方。\n\n欢迎来到 **墨页**，你的本地 Markdown 工作空间。\n\n把注意力留给文字，编辑、预览与格式转换，\n都可以在这里轻松完成。\n\n> 不必等待灵感到来，先写下第一句话。\n\n## 从这里开始\n\n- **自由书写**：左侧编辑，右侧即时看到排版\n- **双向转换**：Markdown 与 HTML，随心切换\n- **安心保存**：浏览器自动存草稿，也可下载到本地\n\n## 让内容，井然有序\n\n用一点简单的语法，表达更清晰的想法。\n\n```javascript\nconst idea = "从一个小小的想法开始";\n\nfunction write(idea) {\n  return `让 ${idea} 成为可能。`;\n}\n```\n\n### 今天的小计划\n\n- [x] 找到一个喜欢的编辑器\n- [ ] 写下新的想法\n- [ ] 把文档分享给朋友\n\n## 一份简单的语法清单\n\n| 想要的格式 | 写法 |\n| --- | --- |\n| 加粗 | `**重点内容**` |\n| 引用 | `> 一段引文` |\n| 链接 | `[链接文字](网址)` |\n\n---\n\n所有编辑和转换均在本机完成。你也可以直接拖入 `.md` 或 `.html` 文件。\n';
+  const tabsTemplate = '::: tabs\n:: 标签一\n第一个 tab 的内容\n:: 标签二\n第二个 tab 的内容\n:::';
+  const timelineTemplate = '::: timeline 项目进度\n:: [done] 项目启动\n已完成需求确认。\n:: [doing] 功能开发\n正在开发与测试。\n:: [todo] 项目上线\n准备发布与验收。\n:::';
+  const accordionTemplate = '+++ 点击展开更多\n内容\n++- 默认展开\n内容\n++ 默认收起\n内容\n+++';
+  const welcome = '# 给想法，一个安静的地方。\n\n欢迎来到 **墨页**，你的本地 Markdown 工作空间。\n\n把注意力留给文字，编辑、预览与格式转换，\n都可以在这里轻松完成。\n\n> 不必等待灵感到来，先写下第一句话。\n\n## 从这里开始\n\n- **自由书写**：左侧编辑，右侧即时看到排版\n- **双向转换**：Markdown 与 HTML，随心切换\n- **安心保存**：浏览器自动存草稿，也可下载到本地\n\n## 让内容，井然有序\n\n用一点简单的语法，表达更清晰的想法。\n\n```javascript\nconst idea = "从一个小小的想法开始";\n\nfunction write(idea) {\n  return `让 ${idea} 成为可能。`;\n}\n```\n\n### 今天的小计划\n\n- [x] 找到一个喜欢的编辑器\n- [ ] 写下新的想法\n- [ ] 把文档分享给朋友\n\n## 一份简单的语法清单\n\n| 想要的格式 | 写法 |\n| --- | --- |\n| 加粗 | `**重点内容**` |\n| 引用 | `> 一段引文` |\n| 链接 | `[链接文字](网址)` |\n\n---\n\n所有编辑和转换均在本机完成。你也可以直接拖入 `.md` 或 `.html` 文件。\n' + '\n## 手风琴效果\n\n' + accordionTemplate + '\n';
   const exampleHTML = '<article>\n  <h1>把想法写下来</h1>\n  <p>欢迎使用 <strong>墨页</strong>，让内容自由流动。</p>\n  <blockquote><p>好的文字，从记录开始。</p></blockquote>\n  <h2>今天的计划</h2>\n  <ul>\n    <li><input type="checkbox" checked> 记录灵感</li>\n    <li><input type="checkbox"> 完成第一篇文档</li>\n  </ul>\n  <table>\n    <thead><tr><th>格式</th><th>支持</th></tr></thead>\n    <tbody><tr><td>表格</td><td>是</td></tr></tbody>\n  </table>\n  <pre><code class="language-javascript">console.log("Hello, Markdown!");</code></pre>\n</article>';
   let state;
   let destination = null;
@@ -426,7 +432,19 @@
     container.content.append(fragment.cloneNode(true));
     return container.innerHTML;
   }
-  function displayPreview(preview, fragment) {
+  function displayPreview(preview, fragment, documentId = 'guide') {
+    if (preview.dataset.documentId === documentId) {
+      const oldGroups = preview.querySelectorAll('.moye-tabs');
+      fragment.querySelectorAll('.moye-tabs').forEach((group, index) => {
+        const previous = oldGroups[index]?.querySelectorAll(':scope > .moye-tab-label');
+        const labels = Array.from(group.querySelectorAll(':scope > .moye-tab-label'));
+        if (previous?.length !== labels.length || !labels.every((label, i) => label.textContent === previous[i].textContent)) return;
+        const selected = Array.from(previous).findIndex(label => label.querySelector('input[type="radio"]')?.checked);
+        const radio = labels[selected]?.querySelector('input[type="radio"]');
+        if (radio) radio.checked = true;
+      });
+    }
+    preview.dataset.documentId = documentId;
     fragment.querySelectorAll('img').forEach((img) => {
       const src = img.getAttribute('src') || '';
       if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) return;
@@ -457,6 +475,166 @@
       if (mode && CodeMirror.runMode) CodeMirror.runMode(block.textContent, mode, block);
     });
   }
+  function* blockLines(source, start) {
+    let cursor = start;
+    let fence = '';
+    while (cursor < source.length) {
+      const newline = source.indexOf('\n', cursor);
+      const end = newline < 0 ? source.length : newline;
+      const line = source.slice(cursor, end);
+      const next = newline < 0 ? end : end + 1;
+      const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence) {
+        if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = '';
+      } else if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) {
+        fence = marker[1];
+      } else {
+        yield {line, cursor, next};
+      }
+      cursor = next;
+    }
+  }
+
+  const alignmentNames = {left:'left', l:'left', center:'center', c:'center', right:'right', r:'right', justify:'justify', j:'justify'};
+  const colonBlock = /^ {0,3}:::[ \t]*(?:(tabs|t)(?:[ \t]+(left|center|right|justify|l|c|r|j))?|(timeline)(?:[ \t]+([^\n]*?))?|(left|center|right|justify|l|c|r|j))[ \t]*(?=\n|$)/;
+  const timelineStates = {
+    done:['已完成','x','✓'], doing:['进行中','~','…'], todo:['待办','',' '],
+    milestone:['里程碑','*','★'], error:['异常','!','×']
+  };
+
+  function timelineNode(lexer, title, body) {
+    let state = 'todo';
+    const marker = /^\[([^\]]*)\][ \t]*/.exec(title);
+    if (marker) {
+      const found = Object.keys(timelineStates).find(key => marker[1] === key || timelineStates[key].slice(1).includes(marker[1]));
+      if (found) { state = found; title = title.slice(marker[0].length); }
+    }
+    const date = /^(\d{4}(?:[-/.]\d{1,2}){0,2})(?:\s+|$)/.exec(title);
+    return {state, date:date?.[1] || '', title:lexer.inlineTokens(date ? title.slice(date[0].length) : title), tokens:lexer.blockTokens(body, [])};
+  }
+
+  marked.use({extensions: [{
+    name: 'moyeAccordion',
+    level: 'block',
+    start(source) {
+      const match = /\n(?= {0,3}\+\+\+-?[ \t]+\S)/.exec(source);
+      return match ? match.index + 1 : undefined;
+    },
+    tokenizer(source) {
+      const opening = /^ {0,3}\+\+\+(-?)[ \t]+([^\n]+)\n/.exec(source);
+      if (!opening || !opening[2].trim()) return;
+      const sections = [];
+      let title = opening[2].trim(), open = Boolean(opening[1]);
+      let bodyStart = opening[0].length;
+      for (const {line, cursor, next} of blockLines(source, bodyStart)) {
+        const closing = /^ {0,3}\+\+\+[ \t]*$/.test(line);
+        const section = /^ {0,3}\+\+(-?)[ \t]+(.+?)\s*$/.exec(line);
+        if (closing || section) {
+          sections.push({title, open, body: source.slice(bodyStart, cursor)});
+          if (closing) {
+            return {type: 'moyeAccordion', raw: source.slice(0, next),
+              sections: sections.map(item => ({
+                title: item.title, open: item.open, tokens: this.lexer.blockTokens(item.body, [])
+              }))};
+          }
+          title = section[2].trim();
+          open = Boolean(section[1]);
+          bodyStart = next;
+        } else if (/^ {0,3}\+\+\+-?[ \t]+\S/.test(line)) return;
+      }
+    },
+    renderer(token) {
+      const items = token.sections.map(section =>
+        '<details' + (section.open ? ' open' : '') + '><summary>' + escapeHTML(section.title) +
+        '</summary><div class="accordion-body">' + this.parser.parse(section.tokens) + '</div></details>');
+      return '<div class="moye-accordion">' + items.join('') + '</div>\n';
+    }
+  }, {
+    name: 'moyeColonBlock',
+    level: 'block',
+    start(source) {
+      const match = /\n(?= {0,3}:::[ \t]*(?:timeline|tabs|left|center|right|justify|[tlcrj])\b)/.exec(source);
+      return match ? match.index + 1 : undefined;
+    },
+    tokenizer(source) {
+      const opening = colonBlock.exec(source);
+      if (!opening) return;
+      const kind = opening[3] ? 'timeline' : opening[5] ? 'align' : 'tabs';
+      const alignment = alignmentNames[opening[2] || opening[5]];
+      const sections = [];
+      let depth = 0, bodyStart = opening[0].length + 1, title = null;
+      for (const {line, cursor, next} of blockLines(source, bodyStart)) {
+        const closes = /^ {0,3}:::[ \t]*$/.test(line);
+        if (colonBlock.test(line)) { depth++; continue; }
+        if (depth) { if (closes) depth--; continue; }
+        const label = kind === 'align' ? null : /^ {0,3}::(?:[ \t]+(.*?))?[ \t]*$/.exec(line);
+        if (!closes && !label) continue;
+        let body = source.slice(bodyStart, cursor);
+        if (kind === 'align') {
+          return {type:'moyeColonBlock', kind, alignment, raw:source.slice(0,next), tokens:this.lexer.blockTokens(body, [])};
+        }
+        if (title !== null) {
+          if (!title) {
+            const header = /^\s*([^\n]+)(?:\n|$)/.exec(body);
+            if (!header || !header[1].trim()) return;
+            title = header[1].trim(); body = body.slice(header[0].length);
+          }
+          sections.push({title, body});
+        } else if (body.trim() || closes) return;
+        if (closes) {
+          const panels = sections.map(section => kind === 'timeline'
+            ? timelineNode(this.lexer, section.title, section.body)
+            : {title:section.title, tokens:this.lexer.blockTokens(section.body, [])});
+          return {type:'moyeColonBlock', kind, alignment, title:opening[4] || '', raw:source.slice(0,next), panels};
+        }
+        title = (label[1] || '').trim();
+        bodyStart = next;
+      }
+    },
+    renderer(token) {
+      if (token.kind === 'align') return '<div class="moye-align-' + token.alignment + '">' + this.parser.parse(token.tokens) + '</div>\n';
+      if (token.kind === 'timeline') {
+        const items = token.panels.map(node => '<li class="timeline-node state-' + node.state + '"><small>' +
+          timelineStates[node.state][0] + (node.date ? ' · ' + node.date : '') + '</small><div class="timeline-title">' +
+          this.parser.parseInline(node.title) + '</div>' + this.parser.parse(node.tokens) + '</li>');
+        return '<section class="moye-timeline">' + (token.title ? '<strong>' + escapeHTML(token.title) + '</strong>' : '') +
+          '<ol>' + items.join('') + '</ol></section>\n';
+      }
+      const panels = token.panels.map(panel => '<section class="moye-tab-panel" data-tab-title="' +
+        escapeHTML(panel.title) + '">' + this.parser.parse(panel.tokens) + '</section>');
+      return '<div class="moye-tabs' + (token.alignment ? ' panel-' + token.alignment : '') + '">' + panels.join('') + '</div>\n';
+    }
+  }]});
+
+  function markdownFragment(html) {
+    const fragment = safeFragment(html);
+    for (const group of fragment.querySelectorAll('.moye-tabs')) {
+      const panels = group.querySelectorAll(':scope > .moye-tab-panel[data-tab-title]');
+      const name = 'moye-tabs-' + uid();
+      panels.forEach((panel, index) => {
+        const label = document.createElement('label');
+        label.className = 'moye-tab-label';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = name;
+        radio.defaultChecked = index === 0;
+        label.append(radio, panel.dataset.tabTitle);
+        panel.before(label);
+        panel.removeAttribute('data-tab-title');
+      });
+    }
+    return fragment;
+  }
+
+  function revealSection(target) {
+    for (let panel = target.closest('.moye-tab-panel'); panel; panel = panel.parentElement?.closest('.moye-tab-panel')) {
+      const radio = panel.previousElementSibling?.querySelector(':scope > input[type="radio"]');
+      if (radio) radio.checked = true;
+    }
+    for (let section = target.closest('details'); section; section = section.parentElement?.closest('details')) {
+      section.open = true;
+    }
+  }
   function documentFragment(markdown) {
     const options = {...marked.defaults, gfm: true, breaks: true};
     const tokens = marked.lexer(markdown, options);
@@ -474,7 +652,7 @@
       const attribute = line === undefined ? '' : ' data-moye-source-line="' + line + '"';
       return '<h' + token.depth + attribute + '>' + this.parser.parseInline(token.tokens) + '</h' + token.depth + '>\n';
     };
-    return safeFragment(marked.parser(tokens, {...options, renderer}));
+    return markdownFragment(marked.parser(tokens, {...options, renderer}));
   }
 
   function updateOutline(fragment) {
@@ -496,6 +674,7 @@
           cm.scrollTo(null, cm.heightAtLine(line, 'local'));
           outlineScrollTop = cm.getScrollInfo().top;
         }
+        revealSection(heading);
         preview.scrollTop += heading.getBoundingClientRect().top - preview.getBoundingClientRect().top - 8;
         list.querySelector('[aria-current]')?.removeAttribute('aria-current');
         button.setAttribute('aria-current', 'location');
@@ -534,7 +713,7 @@
       htmlResult = htmlFromFragment(fragment);
       sourceEditor.setValue(htmlResult);
       const preview = $('#markdown-preview');
-      displayPreview(preview, fragment);
+      displayPreview(preview, fragment, state.activeId || '');
       if (!markdown.trim()) preview.innerHTML = '<div class="preview-empty"><h2>从第一句话开始</h2><p>在编辑区输入 Markdown，预览会出现在这里。</p></div>';
       const chars = Array.from(markdown).length;
       $('#character-count').textContent = chars.toLocaleString('zh-CN') + ' 字符';
@@ -626,6 +805,15 @@
       const runs = (selected.match(/`+/g) || []).map((s) => s.length);
       const fence = '`'.repeat(Math.max(3, 1 + Math.max(0, ...runs)));
       cm.replaceSelection('\n' + fence + 'javascript\n' + (selected || '// 在这里编写代码') + '\n' + fence + '\n');
+      return;
+    }
+    const templates = {accordion:accordionTemplate, tabs:tabsTemplate, timeline:timelineTemplate};
+    if (templates[type]) {
+      const start = cm.getCursor('from');
+      const end = cm.getCursor('to');
+      const before = start.ch > 0 ? '\n\n' : '';
+      const after = end.ch < cm.getLine(end.line).length ? '\n\n' : '';
+      cm.replaceSelection(before + templates[type] + after, 'end', '+input');
       return;
     }
     if (type === 'table') cm.replaceSelection('\n| 标题一 | 标题二 |\n| --- | --- |\n| 内容 | 内容 |\n| 内容 | 内容 |\n');
@@ -1122,10 +1310,24 @@
           }, {passive: true});
         }
         const render = () => {
-          displayPreview(preview, safeFragment(marked.parse(source.value, {gfm: true, breaks: true})));
+          displayPreview(preview, markdownFragment(marked.parse(source.value, {gfm: true, breaks: true})));
           syncPanes(source, preview);
         };
-        source.value = welcome;
+        source.value = [
+          welcome.trimEnd(),
+          '## 对齐方式',
+          '在工具栏选择对齐方式，即可设置当前行或所选段落。下面四段分别演示不同的排版效果。',
+          '::: left\n左对齐 · 今天的会议记录\n:::',
+          '::: center\n居中 · 十二月读书会\n:::',
+          '::: right\n右对齐 · 墨页编辑部\n:::',
+          '::: justify\n两端对齐适合较长的正文。浏览器会随窗口宽度自动换行，让段落左右两侧的文字都贴近边缘。试着在左侧多写几句，观察右侧预览中每一行的间距如何变化。\n:::',
+          '## 时间线',
+          '用 `::` 开始一个节点。试着把「功能开发」前的 `[doing]` 改成 `[done]`，观察节点状态的变化。',
+          timelineTemplate,
+          '## 选项卡（Tabs）',
+          '每一行 `:: 标签名` 开始一个选项卡。点击右侧的「标签二」可以查看第二页。',
+          tabsTemplate
+        ].join('\n\n') + '\n';
         source.addEventListener('input', render);
         render();
       });
@@ -1140,6 +1342,24 @@
     $$('.format-toolbar [data-format]').forEach((button) => {
       button.addEventListener('mousedown', (event) => event.preventDefault());
       button.addEventListener('click', () => format(button.dataset.format));
+    });
+    $('#alignment-mode').addEventListener('change', event => {
+      const direction = event.target.value;
+      event.target.value = '';
+      if (!activeDoc() || !alignmentNames[direction]) return;
+      const cm = editor.cm;
+      const start = cm.getCursor('from').line;
+      const to = cm.getCursor('to');
+      const end = to.ch === 0 && to.line > start ? to.line - 1 : to.line;
+      const body = cm.getRange({line:start,ch:0}, {line:end,ch:cm.getLine(end).length}) || '对齐文本';
+      const previous = start > 0 && colonBlock.exec(cm.getLine(start-1));
+      if (previous && previous[5] && /^\s*:::\s*$/.test(cm.getLine(end+1) || '')) {
+        cm.replaceRange('::: ' + direction, {line:start-1,ch:0}, {line:start-1,ch:previous[0].length});
+      } else {
+        cm.replaceRange('::: ' + direction + '\n' + body + '\n:::', {line:start,ch:0}, {line:end,ch:cm.getLine(end).length});
+        cm.setSelection({line:start+1,ch:0}, {line:end+1,ch:body.split('\n').pop().length});
+      }
+      cm.focus();
     });
     $('#heading-level').addEventListener('change', event => {
       format('heading', Number(event.target.value));
@@ -1218,7 +1438,7 @@
         event.preventDefault();
         const id = link.getAttribute('href').slice(1);
         const target = Array.from($('#markdown-preview').querySelectorAll('[id]')).find((el) => el.id === id || el.id === 'user-content-' + id);
-        if (target) target.scrollIntoView({ block: 'start' });
+        if (target) { revealSection(target); target.scrollIntoView({ block: 'start' }); }
       }
     });
     window.addEventListener('beforeunload', (event) => {

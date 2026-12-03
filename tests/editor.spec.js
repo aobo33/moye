@@ -424,6 +424,13 @@ test('format guide previews edits separately and adapts to narrow screens', asyn
     const preview = page.locator('.format-guide-content');
     expect(await source.inputValue()).toContain('欢迎来到 **墨页**');
     await expect(preview.locator('table')).toBeVisible();
+    for (const mode of ['left','center','right','justify']) {
+      await expect(preview.locator('.moye-align-' + mode)).toHaveCSS('text-align',mode);
+    }
+    await expect(preview.locator('.timeline-title')).toHaveText(['项目启动','功能开发','项目上线']);
+    await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('第一个 tab 的内容');
+    await preview.getByText('标签二', {exact:true}).click();
+    await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('第二个 tab 的内容');
     const left = await source.boundingBox();
     const right = await preview.boundingBox();
     if (width > 680) {
@@ -487,4 +494,109 @@ test('document outline navigates distinct headings in focus mode and updates on 
   }
   await setMarkdown(page,'普通正文');
   await expect(outline).toHaveText('暂无标题');
+});
+
+test('accordion defaults, per-section toggles and markup survive standalone export', async ({page}) => {
+  await open(page);
+  const markdown = '**手风琴效果**\n+++ 点击展开更多\n**内容一**\n++- 默认展开\n内容二\n++ 默认收起\n### 内容三\n+++';
+  await setMarkdown(page,markdown);
+  const sections = page.locator('#markdown-preview .moye-accordion details');
+  await expect(sections.first().locator('strong')).toHaveText('内容一');
+  await expect(sections.locator('summary')).toHaveText(['点击展开更多','默认展开','默认收起']);
+  const states = elements => elements.map(el => el.open);
+  expect(await sections.evaluateAll(states)).toEqual([false,true,false]);
+  await sections.first().locator('summary').click();
+  await expect(sections.first().locator('strong')).toBeVisible();
+  expect(await sections.evaluateAll(states)).toEqual([true,true,false]);
+  await page.locator('#outline-list').getByText('内容三').click();
+  await expect(sections.last().locator('h3')).toBeVisible();
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  await page.setContent(html.text);
+  const exported = page.locator('.moye-accordion details');
+  expect(await exported.evaluateAll(states)).toEqual([false,true,false]);
+  await exported.first().locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(exported.first().locator('strong')).toBeVisible();
+});
+
+test('accordion delimiters remain literal in code and incomplete blocks', async ({page}) => {
+  await open(page);
+  const example = '+++ 第一项\n内容\n++ 第二项\n+++';
+  await setMarkdown(page,'```md\n'+example+'\n```\n\n+++ 未闭合\n正文');
+  await expect(page.locator('#markdown-preview pre code')).toContainText(example);
+  await expect(page.locator('#markdown-preview .moye-accordion')).toHaveCount(0);
+  await setMarkdown(page,'+++ 代码\n~~~md\n'+example+'\n~~~\n++ 另一项\n- 列表\n+++\n\n结束');
+  await expect(page.locator('#markdown-preview details')).toHaveCount(2);
+  await expect(page.locator('#markdown-preview details pre code')).toContainText(example);
+  await expect(page.locator('#markdown-preview details li')).toHaveText('列表');
+});
+
+test('accordion toolbar inserts the three-section template at the cursor', async ({ page }) => {
+  await open(page);
+  await setMarkdown(page, '前文后文');
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  await cm.evaluate(el => el.CodeMirror.setCursor({line:0, ch:2}));
+  await page.locator('.alignment-picker + button[aria-label="插入手风琴"]').click();
+  expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe('前文\n\n+++ 点击展开更多\n内容\n++- 默认展开\n内容\n++ 默认收起\n内容\n+++\n\n后文');
+  await expect(page.locator('#markdown-preview > p')).toHaveText(['前文','后文']);
+  expect(await page.locator('#markdown-preview details').evaluateAll(items => items.map(item => item.open))).toEqual([false,true,false]);
+});
+
+test('Tabs button inserts the template and exported panels switch without JavaScript', async ({page}) => {
+  await open(page);
+  await setMarkdown(page,'');
+  const insert = page.locator('[data-format="timeline"] + button[aria-label="插入选项卡"]');
+  await insert.click();
+  const expected = '::: tabs\n:: 标签一\n第一个 tab 的内容\n:: 标签二\n第二个 tab 的内容\n:::';
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el => el.CodeMirror.getValue())).toBe(expected);
+  await expect(page.locator('#format-guide [data-icon="help"]')).toHaveCount(1);
+  const preview = page.locator('#markdown-preview');
+  await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('第一个 tab 的内容');
+  await preview.getByText('标签二',{exact:true}).click();
+  await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('第二个 tab 的内容');
+  await setMarkdown(page, expected.replace('第二个 tab 的内容','已编辑的第二页'));
+  await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('已编辑的第二页');
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  await page.setContent(html.text);
+  await expect(page.locator('input[type="radio"]').first()).toBeChecked();
+  await page.getByText('标签二',{exact:true}).click();
+  await expect(page.locator('.moye-tab-panel:visible')).toHaveText('已编辑的第二页');
+});
+
+test('centered tab sets are independent and outline links open the target panel', async ({page}) => {
+  await open(page);
+  const tabs = '::: tabs center\n:: A\n```md\n:: literal\n:::\n```\n:: B\n## Inside B\n:::';
+  await setMarkdown(page,tabs+'\n\n'+tabs);
+  const groups=page.locator('#markdown-preview .moye-tabs');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first().locator('pre')).toContainText(':: literal');
+  await page.locator('#outline-list').getByText('Inside B').last().click();
+  await expect(groups.last().locator('h2')).toBeVisible();
+  await expect(groups.first().locator('h2')).toBeHidden();
+  await expect(groups.last().locator('.moye-tab-panel:visible')).toHaveCSS('text-align','center');
+  await setMarkdown(page,'::: tabs\n:: Unfinished\nplain');
+  await expect(groups).toHaveCount(0);
+});
+
+test('timeline toolbar and alignment menu render styled Markdown and export it', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, '');
+  await page.locator('[data-format="accordion"] + [data-format="timeline"]').click();
+  const preview = page.locator('#markdown-preview');
+  await expect(preview.locator('.timeline-title')).toHaveText(['项目启动','功能开发','项目上线']);
+  await setMarkdown(page,':::timeline 发布计划\n:: [*] 2026-12 准备\n**重点**\n::\n[!] 延期\n\n原因\n:: [ ] 待办事项\n:::\n\n::: r\n靠右\n:::');
+  await expect(preview.locator('.state-milestone small')).toHaveText('里程碑 · 2026-12');
+  await expect(preview.locator('.state-milestone strong')).toHaveText('重点');
+  await expect(preview.locator('.state-error .timeline-title')).toHaveText('延期');
+  await expect(preview.locator('.state-todo .timeline-title')).toHaveText('待办事项');
+  await expect(preview.getByText('靠右')).toHaveCSS('text-align','right');
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  expect(html.text).toContain('timeline-node state-milestone');
+  expect(html.text).toContain('class="moye-align-right"');
+  await setMarkdown(page,'**示例**');
+  for (const direction of ['left','center','right','justify']) {
+    await page.getByLabel('对齐方式',{exact:true}).selectOption(direction);
+    await expect(preview.getByText('示例', {exact:true})).toHaveCSS('text-align',direction);
+    expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el=>el.CodeMirror.getValue())).toBe('::: '+direction+'\n**示例**\n:::');
+  }
 });

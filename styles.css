@@ -98,11 +98,11 @@ body.dark{--bg:#1b221f;--surface:#222c26;--side:#1f2922;--line:#354236;--text:#d
   .empty-folder-view p{font-size:11px}
 }
 
-.heading-picker{display:inline-flex;align-items:center;justify-content:center;gap:2px;position:relative;min-width:32px;height:28px;color:var(--green);border-radius:4px}
-.heading-picker:hover,.heading-picker:focus-within{background:var(--green-soft)}
-.heading-picker:focus-within{outline:2px solid var(--green)}
-.heading-picker b{font-size:16px}.heading-picker span{font-size:9px}
-.heading-picker select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+:is(.heading-picker,.alignment-picker){display:inline-flex;align-items:center;justify-content:center;gap:2px;position:relative;min-width:32px;height:28px;color:var(--green);border-radius:4px}
+:is(.heading-picker,.alignment-picker):hover,:is(.heading-picker,.alignment-picker):focus-within{background:var(--green-soft)}
+:is(.heading-picker,.alignment-picker):focus-within{outline:2px solid var(--green)}
+:is(.heading-picker,.alignment-picker) b{font-size:16px}:is(.heading-picker,.alignment-picker) span{font-size:9px}
+:is(.heading-picker,.alignment-picker) select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .editor-body,.writing-area{display:flex;flex:1;min-height:0;min-width:0}
 .writing-area{flex-direction:column}
 #document-outline{flex:0 0 clamp(136px,14vw,210px);min-width:0;border-left:1px solid var(--line);display:flex;flex-direction:column;background:var(--soft)}
@@ -126,3 +126,5 @@ body.dark{--bg:#1b221f;--surface:#222c26;--side:#1f2922;--line:#354236;--text:#d
   .writing-area .pane-headers>div{padding:0 3px}
   .writing-area .pane-headers .pane-description{display:none}
 }
+
+.format-toolbar #format-guide{color:var(--green)}
