@@ -1,6 +1,6 @@
 {
   "name": "moye-markdown-editor",
-  "version": "1.2.5",
+  "version": "1.3.0",
   "private": true,
   "description": "支持账号、云盘和本地目录的 Markdown 编辑器与 HTML 双向转换工具",
   "scripts": {

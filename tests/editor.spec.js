@@ -600,3 +600,186 @@ test('timeline toolbar and alignment menu render styled Markdown and export it',
     expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el=>el.CodeMirror.getValue())).toBe('::: '+direction+'\n**示例**\n:::');
   }
 });
+
+test('navigation and HTML panels independently release editing space', async ({page}) => {
+  await open(page);
+  const nav = page.locator('#sidebar-toggle');
+  const output = page.locator('.preview-actions #copy-output + #output-toggle');
+  const pane = page.locator('.markdown-pane');
+  const sidebar = page.locator('#main-sidebar');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height:850});
+    await expect(nav).toHaveAttribute('aria-expanded','true');
+    await expect(output).toHaveAttribute('aria-expanded','true');
+    const expanded = await sidebar.boundingBox();
+    const before = await pane.boundingBox();
+    await nav.click();
+    await expect(nav).toHaveAttribute('aria-expanded','false');
+    const collapsed = await sidebar.boundingBox();
+    if (width > 680) {
+      expect(expanded.width).toBeLessThanOrEqual(200);
+      expect(collapsed.width).toBeLessThanOrEqual(50);
+      await expect(sidebar.getByRole('button', {name:'HTML 转 Markdown'})).toBeVisible();
+    } else {
+      expect(collapsed.height).toBeLessThan(expanded.height);
+    }
+    await page.locator('#source-tab').click();
+    await output.click();
+    await expect(page.locator('#output-pane')).toBeHidden();
+    const after = await pane.boundingBox();
+    expect(width > 680 ? after.width / before.width : after.height / before.height).toBeGreaterThan(1.5);
+    await expect(page.locator('#document-outline')).toBeVisible();
+    await page.locator('#focus-button').click();
+    await output.click();
+    await expect(page.locator('#html-output')).toBeVisible();
+    await page.locator('#focus-button').click();
+    await expect(nav).toHaveAttribute('aria-expanded','false');
+    await nav.click();
+    await page.locator('#preview-tab').click();
+    await expect(page.locator('#markdown-preview')).toBeVisible();
+  }
+});
+
+test('local image data folds in the editor and survives editing, export and reload', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, '');
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const url = 'data:image/png;base64,' + data;
+  const markdown = '![样图.png](' + url + ')\n';
+  await page.locator('[data-format="image"]').click();
+  await page.locator('#local-image').click();
+  await page.locator('#image-input').setInputFiles({name:'样图.png', mimeType:'image/png', buffer:Buffer.from(data,'base64')});
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  const folds = cm.locator('.image-data-fold');
+  const lines = cm.locator('.CodeMirror-code');
+  await expect(folds).toHaveText('…');
+  await expect(lines).toContainText('![样图.png](data:image/png;base64,…');
+  await expect(lines).not.toContainText(data);
+  await expect(page.locator('#markdown-preview img')).toHaveAttribute('src',url);
+  expect((await downloadedText(page, () => page.locator('#save-markdown').click())).text).toBe(markdown);
+  expect((await downloadedText(page, () => page.locator('#export-html').click())).text).toContain(url);
+  await expect(page.locator('#save-status')).toHaveText('已自动保存到浏览器');
+  await page.reload();
+  await expect(folds).toHaveCount(1);
+  await cm.evaluate(el => el.CodeMirror.replaceRange('新', {line:0,ch:2}));
+  await expect(folds).toHaveCount(1);
+  await expect(lines).toContainText('新样图.png');
+  await cm.evaluate(el => el.CodeMirror.replaceRange('', {line:0,ch:0}, {line:0,ch:1}));
+  await expect(folds).toHaveCount(0);
+  await expect(lines).toContainText(data);
+  await cm.evaluate(el => el.CodeMirror.undo());
+  await expect(folds).toHaveCount(1);
+});
+
+test('preview image layout resizes the selected occurrence and round trips through Markdown and HTML', async ({page}) => {
+  await open(page);
+  const src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const image = '![示例](' + src + ')';
+  await setMarkdown(page, '`'+image+'`\n\n'+image+'\n\n'+image+'\n\n末段');
+  const photos = page.locator('#markdown-preview img');
+  await expect(photos).toHaveCount(2);
+  await photos.last().click();
+  const bar = page.getByRole('group',{name:'图片排版'});
+  const width = bar.getByRole('spinbutton');
+  await width.fill('90'); await width.press('Enter');
+  await expect(photos.last()).toHaveCSS('width','90px');
+  await bar.getByLabel('图片对齐').selectOption('center');
+  await expect(photos.last()).toHaveCSS('display','block');
+  await bar.getByLabel('图片边框').selectOption('dashed');
+  await expect(photos.last()).toHaveCSS('border-top-style','dashed');
+  await bar.getByLabel('图片浮动').selectOption('left');
+  await expect(photos.last()).toHaveCSS('float','left');
+  const grip = await page.locator('#image-resize').boundingBox();
+  await page.mouse.move(grip.x+7,grip.y+7); await page.mouse.down();
+  await page.mouse.move(grip.x+37,grip.y+37,{steps:4}); await page.mouse.up();
+  await expect(photos.last()).toHaveCSS('width','120px');
+  await expect(photos.first()).toHaveCSS('width','1px');
+  await expect(page.locator('#markdown-editor .image-data-fold').first()).toBeVisible();
+  const markdown = (await downloadedText(page,()=>page.locator('#save-markdown').click())).text;
+  expect(markdown).toContain(image+'\n\n'+image+'<!--moye-image width=120 align=center float=left border=dashed-->');
+  const html = (await downloadedText(page,()=>page.locator('#export-html').click())).text;
+  expect(html).not.toContain('image-layout-tools');
+  expect(html).not.toContain('<!--moye-image');
+  await expect(page.locator('#save-status')).toHaveText('已自动保存到浏览器');
+  await page.reload();
+  await expect(photos.last()).toHaveCSS('width','120px');
+  await expect(photos.last()).toHaveCSS('float','left');
+  await page.setContent(html);
+  await expect(page.locator('main img').last()).toHaveCSS('border-top-style','dashed');
+  await expect(page.locator('main img').last()).toHaveCSS('width','120px');
+});
+
+test('linked, referenced and HTML images keep their targets when edited in preview', async ({page}) => {
+  await open(page);
+  const url = 'https://example.invalid/picture.png';
+  let loads = 0;
+  await page.route(url, route => {
+    loads++;
+    return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')});
+  });
+  await setMarkdown(page, '[![参考图][图]](#section)\n\n<img alt="插图" src="'+url+'">\n\n[图]: '+url);
+  const preview = page.locator('#markdown-preview');
+  const load = preview.getByRole('button',{name:'加载外部图片'});
+  await expect(load).toHaveCount(2);
+  expect(loads).toBe(0);
+  await load.first().click();
+  const image = preview.getByAltText('参考图');
+  await image.focus();
+  await image.press('Enter');
+  const bar = page.getByRole('group',{name:'图片排版'});
+  await bar.getByLabel('图片对齐').selectOption('right');
+  await expect(image).toHaveCSS('display','block');
+  await expect(image.locator('..')).toHaveAttribute('href','#section');
+  const htmlImg = preview.getByAltText('插图');
+  await htmlImg.click();
+  await bar.getByLabel('图片边框').selectOption('solid');
+  await expect(htmlImg).toHaveCSS('border-top-style','solid');
+  await expect(image).toHaveCSS('border-top-style','none');
+  const markdown = (await downloadedText(page,()=>page.locator('#save-markdown').click())).text;
+  expect(markdown).toContain('![参考图][图]<!--moye-image width=auto align=right float=none border=none-->](#section)');
+  expect(markdown).toContain('<img alt="插图" src="'+url+'"><!--moye-image width=auto align=inline float=none border=solid-->');
+});
+
+test('aligned table button inserts a centered, right and left aligned table', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, '');
+  await page.locator('[data-format="table"] + [data-format="aligned-table"]').click();
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el => el.CodeMirror.getValue()))
+    .toBe('|列1|列2|列3|\n|:-:|-:|:-|\n|内容|内容|内容|\n|内容|内容|内容|');
+  await expect(page.locator('#format-guide')).toHaveCount(1);
+  const table = page.locator('#markdown-preview table').filter({has: page.locator('th[align="center"]')});
+  await expect(table).toBeVisible();
+  const cells = table.locator(':is(th,td)');
+  await expect(cells).toHaveCount(9);
+  expect(await cells.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).textAlign)))
+    .toEqual(['center','right','left','center','right','left','center','right','left']);
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  await page.setContent(html.text);
+  expect(await page.locator('main table :is(th,td)').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).textAlign)))
+    .toEqual(['center','right','left','center','right','left','center','right','left']);
+});
+
+test('list markers choose bullets and nested ordered numbering styles', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, [
+    '- 一`默认`', '- 二', '  - 2.1', '- 三', '  + 3.1`空心圆`', '- 四', '  * 4.1`实心方块`',
+    '', '1. 项一', '1. 项二', '   I. 2.1', '   I. 2.2', '1. 项三', '   a. 3.1', '   a. 3.2', '1. 项四', '   一. 4.1', '   一. 4.2'
+  ].join('\n'));
+  const preview = page.locator('#markdown-preview');
+  const lists = preview.locator('[data-list-style]');
+  await expect(lists).toHaveCount(8);
+  expect(await lists.evaluateAll(nodes => nodes.map(n => n.getAttribute('data-list-style'))))
+    .toEqual(['disc','disc','circle','square','decimal','upper-roman','lower-alpha','chinese']);
+  expect(await lists.nth(0).locator(':scope > li').count()).toBe(4);
+  expect(await lists.nth(1).evaluate(n => n.parentElement.tagName)).toBe('LI');
+  const markerType = index => lists.nth(index).locator(':scope > li').first().evaluate(n => getComputedStyle(n).listStyleType);
+  expect(await markerType(0)).toBe('disc');
+  expect(await markerType(2)).toBe('circle');
+  expect(await markerType(3)).toBe('square');
+  expect(await markerType(5)).toBe('upper-roman');
+  expect(await markerType(7)).toBe('cjk-ideographic');
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  await page.setContent(html.text);
+  await expect(page.locator('main [data-list-style=chinese] > li').first()).toHaveCSS('list-style-type', 'cjk-ideographic');
+  await expect(page.locator('main [data-list-style=circle] > li').first()).toHaveCSS('list-style-type', 'circle');
+});

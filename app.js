@@ -21,6 +21,7 @@
     'folder-plus': '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3M12 11v6m-3-3h6"/>',
     'folder-move': '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3M8 14h8m-3-3 3 3-3 3"/>',
     chevron: '<path d="m9 5 7 7-7 7"/>',
+    panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',
     file: '<path d="M13 3H5v18h14V9zM13 3v6h6M8 13h8m-8 4h6"/>',
     export: '<path d="M13 4H4v16h16v-9M12 12l9-9m-7 0h7v7"/>',
     undo: '<path d="M8 5 3 10l5 5m-5-5h11a6 6 0 0 1 0 12" transform="translate(0 -2)"/>',
@@ -35,6 +36,7 @@
     check: '<rect x="3" y="5" width="14" height="15" rx="2"/><path d="m7 10 4 4L21 4"/>',
     link: '<path d="m10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(2 1) scale(.9)"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',
+    'table-align': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18M5.5 12h3M12.5 12h3M19.5 12h3"/>',
     table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
     minus: '<path d="M4 12h16"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
@@ -53,6 +55,7 @@
   }
   fillIcons();
 
+  const alignedTableTemplate = '|列1|列2|列3|\n|:-:|-:|:-|\n|内容|内容|内容|\n|内容|内容|内容|';
   const tabsTemplate = '::: tabs\n:: 标签一\n第一个 tab 的内容\n:: 标签二\n第二个 tab 的内容\n:::';
   const timelineTemplate = '::: timeline 项目进度\n:: [done] 项目启动\n已完成需求确认。\n:: [doing] 功能开发\n正在开发与测试。\n:: [todo] 项目上线\n准备发布与验收。\n:::';
   const accordionTemplate = '+++ 点击展开更多\n内容\n++- 默认展开\n内容\n++ 默认收起\n内容\n+++';
@@ -343,6 +346,30 @@
     scheduleSave();
   }
 
+  function foldImageData(cm, changes) {
+    const first = changes?.length === 1 ? changes[0].from.line : cm.firstLine();
+    const last = changes?.length === 1 ? first + changes[0].text.length - 1 : cm.lastLine();
+    const image = /!\[(?:\\.|[^\[\]\\])*\]\([ \t]*<?data:image\/[\w.+-]+;base64,([A-Za-z0-9+/]+=*)(?=>?[ \t]*(?:\)|["'(]))/gi;
+    cm.operation(() => {
+      const previous = cm.findMarks({line:first, ch:0}, {line:last, ch:cm.getLine(last).length},
+        marker => marker.replacedWith?.classList.contains('image-data-fold'));
+      for (const marker of previous) marker.clear();
+      for (let line = first; line <= last; line++) {
+        const source = cm.getLine(line);
+        if (!source.includes('![')) continue;
+        for (const match of source.matchAll(image)) {
+          const end = match.index + match[0].length;
+          const placeholder = document.createElement('span');
+          placeholder.className = 'image-data-fold';
+          placeholder.textContent = '…';
+          placeholder.title = '已折叠的图片数据';
+          placeholder.setAttribute('aria-label', placeholder.title);
+          cm.markText({line, ch:end - match[1].length}, {line, ch:end}, {replacedWith:placeholder});
+        }
+      }
+    });
+  }
+
   // Editor.md 1.5 bundles an obsolete parser API. Keep its editing engine,
   // but synchronize text only; all rendering goes through current Marked + DOMPurify.
   // Disable its preview key maps so no alternate unsanitized rendering path exists.
@@ -358,6 +385,8 @@
       placeholder: '从这里，写下你的第一个想法…'
     });
     editor.cm.getInputField().setAttribute('aria-label', 'Markdown 编辑区');
+    editor.cm.on('changes', foldImageData);
+    foldImageData(editor.cm);
     // Capture before CodeMirror's legacy textarea paste handler discards HTML.
     editor.cm.getWrapperElement().addEventListener('paste', pasteTable, true);
     editor.cm.on('change', () => {
@@ -411,7 +440,8 @@
     const fragment = DOMPurify.sanitize(rawHTML, {
       USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true,
       FORBID_TAGS: ['style', 'form', 'iframe', 'object', 'embed', 'audio', 'video', 'source', 'link', 'meta', 'button', 'textarea', 'select'],
-      FORBID_ATTR: ['style', 'srcset', 'autofocus', 'contenteditable', 'name']
+      FORBID_ATTR: ['style', 'srcset', 'autofocus', 'contenteditable', 'name'],
+      ADD_ATTR: ['align', 'data-list-style'],
     });
     fragment.querySelectorAll('input').forEach((el) => {
       if (el.type !== 'checkbox') el.remove();
@@ -432,7 +462,10 @@
     container.content.append(fragment.cloneNode(true));
     return container.innerHTML;
   }
+  const approvedImageUrls = new WeakMap();
   function displayPreview(preview, fragment, documentId = 'guide') {
+    if (preview.dataset.documentId !== documentId || !approvedImageUrls.has(preview)) approvedImageUrls.set(preview, new Set());
+    const approved = approvedImageUrls.get(preview);
     if (preview.dataset.documentId === documentId) {
       const oldGroups = preview.querySelectorAll('.moye-tabs');
       fragment.querySelectorAll('.moye-tabs').forEach((group, index) => {
@@ -446,8 +479,13 @@
     }
     preview.dataset.documentId = documentId;
     fragment.querySelectorAll('img').forEach((img) => {
+      if (preview.id === 'markdown-preview') {
+        img.tabIndex = 0;
+        if (!img.title) img.title = '点击调整图片大小与排版';
+      }
       const src = img.getAttribute('src') || '';
       if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) return;
+      if (approved.has(src)) { img.referrerPolicy = 'no-referrer'; return; }
       const placeholder = document.createElement('div');
       placeholder.className = 'external-image';
       const label = document.createElement('span');
@@ -457,7 +495,7 @@
         const load = document.createElement('button');
         load.textContent = '加载外部图片';
         load.title = '将请求图片所在网站：' + src;
-        load.addEventListener('click', () => { img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
+        load.addEventListener('click', () => { approved.add(src); img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
         placeholder.append(load);
       } else {
         const hint = document.createElement('span');
@@ -604,10 +642,58 @@
         escapeHTML(panel.title) + '">' + this.parser.parse(panel.tokens) + '</section>');
       return '<div class="moye-tabs' + (token.alignment ? ' panel-' + token.alignment : '') + '">' + panels.join('') + '</div>\n';
     }
-  }]});
+  }, {
+    name: 'moyeList',
+    level: 'block',
+    start(source) {
+      const match = /\n(?= {0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLC]{1,7}\.|[a-zA-Z]\.|[一二三四五六七八九十]+\.)[ \t]+\S)/.exec(source);
+      return match ? match.index + 1 : undefined;
+    },
+    tokenizer(source) {
+      const kinds = {bullet: /^[*+-](?=\s)/, decimal: /^\d{1,9}(?=[.)])/, roman: /^[IVXLC]+\.(?=\s)/, alpha: /^[a-zA-Z]\.(?=\s)/, chinese: /^[一二三四五六七八九十]+\.(?=\s)/};
+      const kind = Object.keys(kinds).find(name => kinds[name].test(source));
+      if (!kind) return;
+      const markerPattern = kind === 'bullet' ? '[*+-]' : kind === 'decimal' ? '\\d{1,9}[.)]' : kind === 'roman' ? '[IVXLC]+\\.' : kind === 'alpha' ? '[a-zA-Z]\\.' : '[一二三四五六七八九十]+\\.';
+      const itemStart = new RegExp('^ {0,3}(?:' + markerPattern + ')[ \\t]+\\S');
+      const anyListStart = /^ {0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLC]+\.|[a-zA-Z]\.|[一二三四五六七八九十]+\.)[ \t]+\S/;
+      const items = [];
+      let consumed = 0;
+      while (consumed < source.length && itemStart.test(source.slice(consumed))) {
+        const rest = source.slice(consumed);
+        const marker = new RegExp('^ {0,3}' + markerPattern + '[ \\t]+').exec(rest)[0];
+        const indent = marker.length;
+        const lines = rest.split('\n');
+        const content = [rest.slice(indent).split('\n')[0]];
+        let index = 1;
+        for (; index < lines.length; index++) {
+          const text = lines[index];
+          if (anyListStart.test(text) && !/^\s/.test(text)) break;
+          if (text.trim() && !/^\s/.test(text)) break;
+          content.push(text.replace(new RegExp('^ {1,' + Math.min(indent, 4) + '}'), ''));
+        }
+        const raw = lines.slice(0, index).join('\n');
+        const body = content.join('\n');
+        const task = /^\[([ xX])\][ \t]+/.exec(body);
+        const text = task ? body.slice(task[0].length) : body;
+        items.push({checked: task ? task[1] !== ' ' : null, tokens: this.lexer.blockTokens(text, [])});
+        consumed += raw.length + (index < lines.length ? 1 : 0);
+      }
+      if (!items.length) return;
+      const style = kind === 'decimal' ? 'decimal' : kind === 'roman' ? 'upper-roman' : kind === 'alpha' ? 'lower-alpha' : kind === 'chinese' ? 'chinese' : /^\*/.test(source) ? 'square' : /^\+/.test(source) ? 'circle' : 'disc';
+      return {type: 'moyeList', raw: source.slice(0, consumed), ordered: kind !== 'bullet', style, items};
+    },
+    renderer(token) {
+      const tag = token.ordered ? 'ol' : 'ul';
+      return '<' + tag + ' class="moye-list" data-list-style="' + token.style + '">' +
+        token.items.map(item => {
+          const checkbox = item.checked === null ? '' : '<input type="checkbox" disabled' + (item.checked ? ' checked' : '') + '> ';
+          return '<li' + (item.checked === null ? '' : ' class="task-list-item"') + '>' + checkbox + this.parser.parse(item.tokens) + '</li>';
+        }).join('') + '</' + tag + '>\n';
+    }
+  }]});;
 
   function markdownFragment(html) {
-    const fragment = safeFragment(html);
+    const fragment = MoyeImages.fragment(html, safeFragment);
     for (const group of fragment.querySelectorAll('.moye-tabs')) {
       const panels = group.querySelectorAll(':scope > .moye-tab-panel[data-tab-title]');
       const name = 'moye-tabs-' + uid();
@@ -652,7 +738,11 @@
       const attribute = line === undefined ? '' : ' data-moye-source-line="' + line + '"';
       return '<h' + token.depth + attribute + '>' + this.parser.parseInline(token.tokens) + '</h' + token.depth + '>\n';
     };
-    return markdownFragment(marked.parser(tokens, {...options, renderer}));
+    const attachImages = MoyeImages.trackTokens(renderer);
+    const result = markdownFragment(marked.parser(tokens, {...options, renderer}));
+    attachImages(result);
+    MoyeImages.rendered(markdown, result);
+    return result;
   }
 
   function updateOutline(fragment) {
@@ -666,6 +756,7 @@
       const button = document.createElement('button');
       button.textContent = heading.textContent.trim() || '未命名标题';
       button.style.setProperty('--depth', String(depth - 1));
+      if (depth === 1) button.classList.add('outline-h1');
       button.addEventListener('click', () => {
         setOutput('preview');
         const preview = $('#markdown-preview');
@@ -741,6 +832,7 @@
     }
   }
   function setOutput(view) {
+    if (view !== 'preview') MoyeImages.close();
     outputView = view;
     $('#preview-tab').setAttribute('aria-selected', String(view === 'preview'));
     $('#source-tab').setAttribute('aria-selected', String(view === 'source'));
@@ -807,7 +899,7 @@
       cm.replaceSelection('\n' + fence + 'javascript\n' + (selected || '// 在这里编写代码') + '\n' + fence + '\n');
       return;
     }
-    const templates = {accordion:accordionTemplate, tabs:tabsTemplate, timeline:timelineTemplate};
+    const templates = {accordion:accordionTemplate, tabs:tabsTemplate, timeline:timelineTemplate, 'aligned-table':alignedTableTemplate};
     if (templates[type]) {
       const start = cm.getCursor('from');
       const end = cm.getCursor('to');
@@ -1276,6 +1368,7 @@
     $('#theme-button').title = dark ? '切换浅色外观' : '切换深色外观';
   }
   function bindEvents() {
+    MoyeImages.bind(editor.cm, () => { clearTimeout(renderTimer); renderMarkdown(); });
     $$('.nav-item').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
     $('.sidebar .brand').addEventListener('click', (event) => { event.preventDefault(); setView('editor'); });
     ['#new-document', '#sidebar-new', '#empty-new-document'].forEach((selector) => $(selector).addEventListener('click', () => createDocument()));
@@ -1324,6 +1417,87 @@
           '## 时间线',
           '用 `::` 开始一个节点。试着把「功能开发」前的 `[doing]` 改成 `[done]`，观察节点状态的变化。',
           timelineTemplate,
+          '## 列表',
+          '**说明**',
+          '- 无序列表：行首使用 `-`（默认圆点）、`+`（空心圆）、`*`（实心方块）',
+          '- 有序列表：行首使用阿拉伯数字、罗马数字 `I.`、字母 `a.`、汉字 `一.` 加点',
+          '',
+          '**示例**',
+          '',
+          '```markdown',
+          '- 无序列表项 一 `默认`',
+          '- 无序列表项 二',
+          '  - 无序列表2.1',
+          '  - 无序列表2.2',
+          '- 无序列表项 三',
+          '  + 无序列表3.1 `空心圆`',
+          '  + 无序列表3.1',
+          '- 无序列表四',
+          '  * 无序列表4.1 `实心方块`',
+          '  * 无序列表4.2',
+          '',
+          '1. 有序列表项 一 `阿拉伯数字`',
+          '1. 有序列表项 二',
+          '   I. 有序列表项 2.1 `罗马数字`',
+          '   I. 有序列表项 2.2',
+          '   I. 有序列表项 2.3',
+          '1. 有序列表 三',
+          '   a. 有序列表3.1 `希腊字母`',
+          '   a. 有序列表3.2',
+          '   a. 有序列表3.3',
+          '1. 有序列表 四',
+          '   一. 有序列表4.1 `中文数字`',
+          '   一. 有序列表4.2',
+          '   一. 有序列表4.3',
+          '```',
+          '',
+          '**效果**',
+          '',
+          '- 无序列表项 一 `默认`',
+          '- 无序列表项 二',
+          '  - 无序列表2.1',
+          '  - 无序列表2.2',
+          '- 无序列表项 三',
+          '  + 无序列表3.1 `空心圆`',
+          '  + 无序列表3.1',
+          '- 无序列表四',
+          '  * 无序列表4.1 `实心方块`',
+          '  * 无序列表4.2',
+          '',
+          '1. 有序列表项 一 `阿拉伯数字`',
+          '1. 有序列表项 二',
+          '   I. 有序列表项 2.1 `罗马数字`',
+          '   I. 有序列表项 2.2',
+          '   I. 有序列表项 2.3',
+          '1. 有序列表 三',
+          '   a. 有序列表3.1 `希腊字母`',
+          '   a. 有序列表3.2',
+          '   a. 有序列表3.3',
+          '1. 有序列表 四',
+          '   一. 有序列表4.1 `中文数字`',
+          '   一. 有序列表4.2',
+          '   一. 有序列表4.3',
+          '---',
+          '## 带对齐功能的表格',
+          '**说明**',
+          '- 一种比较通用的markdown表格语法',
+          '',
+          '**示例**',
+          '',
+          '```markdown',
+          '|项目（居中对齐）|价格（右对齐）|数量（左对齐）|',
+          '|:-:|-:|:-|',
+          '|计算机|￥1600|5|',
+          '|手机机|￥12|50|',
+          '```',
+          '',
+          '**效果**',
+          '',
+          '|项目（居中对齐）|价格（右对齐）|数量（左对齐）|',
+          '|:-:|-:|:-|',
+          '|计算机|￥1600|5|',
+          '|手机机|￥12|50|',
+          '---',
           '## 选项卡（Tabs）',
           '每一行 `:: 标签名` 开始一个选项卡。点击右侧的「标签二」可以查看第二页。',
           tabsTemplate
@@ -1365,6 +1539,19 @@
       format('heading', Number(event.target.value));
       event.target.value = '';
     });
+    for (const [id, className, label] of [
+      ['sidebar-toggle', 'sidebar-collapsed', '左侧导航'],
+      ['output-toggle', 'output-collapsed', ' HTML 面板']
+    ]) {
+      const button = document.getElementById(id);
+      button.addEventListener('click', () => {
+        const collapsed = document.body.classList.toggle(className);
+        button.setAttribute('aria-expanded', String(!collapsed));
+        button.title = (collapsed ? '展开' : '收起') + label;
+        button.setAttribute('aria-label', button.title);
+        refreshEditors();
+      });
+    }
     $('#outline-toggle').addEventListener('click', event => {
       const collapsed = $('#document-outline').classList.toggle('collapsed');
       const toggle = event.currentTarget;
@@ -1433,6 +1620,7 @@
       if (event.dataTransfer.files.length) { event.preventDefault(); importFile(event.dataTransfer.files[0]); if (event.dataTransfer.files.length > 1) toast('每次导入一个文件，已读取第一个文件。'); }
     });
     $('#markdown-preview').addEventListener('click', (event) => {
+      if (event.defaultPrevented) return;
       const link = event.target.closest('a');
       if (link && (link.getAttribute('href') || '').startsWith('#')) {
         event.preventDefault();

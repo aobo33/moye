@@ -83,10 +83,36 @@
     $('#user-button').setAttribute('aria-expanded',String(open));
   }
   function guestMessage() { editor.toast('游客模式不支持',true); }
-  function profile() {
+  async function profile() {
     if (!user) return guestMessage();
-    const fields = [['用户账号',user.account],['真实名称',user.name],['邮箱',user.email],['手机号',user.phone]];
-    dialog('用户信息','<img class="profile-avatar" alt="用户头像" src="' + avatarURL(user.avatar) + '"><dl class="profile-data">' + fields.map(([label,value]) => '<dt>' + label + '</dt><dd>' + esc(value || '未填写') + '</dd>').join('') + '</dl>');
+    const current = (await api('session')).user;
+    if (current?.id !== user.id) throw new Error('登录已失效，请重新登录。');
+    user = current;
+    renderIdentity();
+    const readOnly = hasFixedSettings();
+    const fields = [
+      ['name','真实名称','text',80], ['email','邮箱','email',254], ['phone','手机号码','tel',32]
+    ];
+    const inputs = fields.map(([key,label,type,max]) =>
+      '<label for="profile-' + key + '">' + label + '</label><input class="dialog-input" id="profile-' + key +
+      '" name="' + key + '" type="' + type + '" maxlength="' + max + '" value="' + esc(user[key] || '') + '"' +
+      (key === 'name' ? ' required' : '') + (readOnly ? ' readonly' : '') + '>');
+    dialog('用户信息','<img class="profile-avatar" alt="用户头像" src="' + avatarURL(user.avatar) +
+      '"><dl class="profile-data"><dt>用户账号</dt><dd>' + esc(user.account) + '</dd></dl>' +
+      '<form id="profile-form" class="account-form">' + inputs.join('') +
+      (readOnly ? '<p>guest 账号的用户信息仅供查看。</p>' :
+        '<div class="dialog-buttons"><button class="button button-primary" type="submit">保存修改</button></div>') + '</form>');
+    $('#profile-form').onsubmit = guarded(async () => {
+      if (readOnly) return;
+      const changes = {};
+      for (const [key,value] of new FormData($('#profile-form'))) {
+        if (value.trim() !== (current[key] || '')) changes[key] = value.trim();
+      }
+      user = (await api('profile','PUT',changes)).user;
+      renderIdentity();
+      panel.close();
+      editor.toast('用户信息已保存');
+    });
   }
   function password() {
     if (!user) return guestMessage();

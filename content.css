@@ -34,3 +34,19 @@
 .moye-timeline small{color:var(--content-muted)}
 .timeline-title{font-weight:600;color:var(--content-title)}
 .timeline-node>p{margin:4px 0}
+
+
+.markdown-content table :is(th,td)[align=center]{text-align:center}
+.markdown-content table :is(th,td)[align=right]{text-align:right}
+.markdown-content table :is(th,td)[align=left]{text-align:left}
+
+.markdown-content [data-list-style]{padding-left:28px;margin:12px 0}
+.markdown-content [data-list-style] > li{margin:6px 0}
+.markdown-content [data-list-style=disc] > li{list-style-type:disc}
+.markdown-content [data-list-style=circle] > li{list-style-type:circle}
+.markdown-content [data-list-style=square] > li{list-style-type:square}
+.markdown-content [data-list-style=decimal] > li{list-style-type:decimal}
+.markdown-content [data-list-style=upper-roman] > li{list-style-type:upper-roman}
+.markdown-content [data-list-style=lower-alpha] > li{list-style-type:lower-alpha}
+.markdown-content [data-list-style=chinese] > li{list-style-type:cjk-ideographic}
+.markdown-content [data-list-style] > li::marker{color:var(--content-green)}

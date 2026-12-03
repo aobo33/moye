@@ -63,6 +63,11 @@ test('named guest keeps its storage location and cannot change or recover its pa
   await expect(page.locator('#toast')).toContainText('不能自行修改密码');
   await expect(page.locator('#password-form')).toHaveCount(0);
   const headers = {'X-Moye-Request':'1', 'X-Moye-User':user.id};
+  await menu(page, '#user-info');
+  await expect(page.locator('#profile-form input[readonly]')).toHaveCount(3);
+  await expect(page.locator('#profile-form button')).toHaveCount(0);
+  expect((await page.request.put(url + 'api/profile', {headers, data:{name:'新名称'}})).status()).toBe(403);
+  await page.locator('.account-close').click();
   expect((await page.request.put(url + 'api/password', {headers, data:{password:'another-password'}})).status()).toBe(403);
   expect((await request.post(url + 'api/recover', {headers, data:{account:' GUEST ',email:'guest@example.com'}})).status()).toBe(403);
   await menu(page, '#menu-storage');
@@ -97,7 +102,7 @@ test('administrator manages profiles, avatars, login credentials and deletion',a
   try {
     await login(other,'reader','test-password');
     await expect(other.locator('#admin-entry')).toBeHidden();
-    await menu(other,'#user-info'); await expect(other.locator('.profile-data')).toContainText('13800000000');
+    await menu(other,'#user-info'); await expect(other.getByLabel('手机号码')).toHaveValue('13800000000');
     await expect(other.locator('.profile-avatar')).toHaveAttribute('src','assets/avatars/34.png');
     await other.locator('.account-close').click();
     const {user}=await (await other.request.get(url+'api/session')).json();
@@ -259,4 +264,35 @@ test('registration and password recovery deliver a usable password only to the m
     await new Promise(resolve => mailbox.close(resolve));
     await rm(path.join(root,'smtp.json'),{force:true});
   }
+});
+
+test('profile edits persist and reject contacts already used by another account', async ({page, request}) => {
+  const registration = {account:'contact_owner',name:'示例',avatar:1,password:'test-password',email:'owner@example.test',phone:'138-1111-2222'};
+  const register = data => request.post(url+'api/register',{headers:{'X-Moye-Request':'1'},data});
+  expect((await register(registration)).status()).toBe(200);
+  await createUser(request,'profile_writer');
+  await login(page,'profile_writer','test-password');
+  await menu(page,'#user-info');
+  const form = page.locator('#profile-form');
+  const save = form.getByRole('button',{name:'保存修改'});
+  await form.getByLabel('真实名称').fill('林舟');
+  await form.getByLabel('邮箱').fill('OWNER@example.test');
+  await save.click();
+  await expect(page.locator('.account-error')).toContainText('邮箱已被其他账号使用');
+  await form.getByLabel('邮箱').fill('lin@example.test');
+  await form.getByLabel('手机号码').fill('13811112222');
+  await save.click();
+  await expect(page.locator('.account-error')).toContainText('手机号码已被其他账号使用');
+  expect((await (await page.request.get(url+'api/session')).json()).user).toMatchObject({name:'profile_writer',email:'',phone:''});
+  await form.getByLabel('手机号码').fill('13811113333');
+  await save.click();
+  await expect(page.locator('#user-name')).toHaveText('林舟');
+  await page.reload();
+  await menu(page,'#user-info');
+  await expect(form.getByLabel('真实名称')).toHaveValue('林舟');
+  await expect(form.getByLabel('邮箱')).toHaveValue('lin@example.test');
+  await expect(form.getByLabel('手机号码')).toHaveValue('13811113333');
+  await save.click();
+  await expect(form).toBeHidden();
+  expect((await register({...registration,account:'new_candidate',email:'LIN@example.test',phone:''})).status()).toBe(409);
 });

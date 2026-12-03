@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="accounts.css">
   <script defer src="directory.js"></script>
   <script defer src="account.js"></script>
+  <script defer src="assets/image-layout.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body class="at-login">
@@ -37,12 +38,12 @@
     </div>
   </section>
   <a class="skip-link" href="#workspace">跳至编辑区</a>
-  <aside class="sidebar" aria-label="主导航">
+  <aside id="main-sidebar" class="sidebar" aria-label="主导航">
     <a href="#" class="brand" aria-label="墨页首页"><span class="brand-mark">m<span>•</span></span><span>墨页<small>MARKDOWN STUDIO</small></span></a>
     <div class="nav-caption">工作空间</div>
     <nav class="main-nav">
-      <button class="nav-item active" data-view="editor"><span data-icon="edit"></span>文档编辑<span class="nav-tag">MD</span></button>
-      <button class="nav-item" data-view="html-markdown"><span data-icon="convert"></span>HTML 转 Markdown</button>
+      <button class="nav-item active" data-view="editor" title="文档编辑" aria-label="文档编辑"><span data-icon="edit"></span><span class="nav-label">文档编辑</span><span class="nav-tag">MD</span></button>
+      <button class="nav-item" data-view="html-markdown" title="HTML 转 Markdown" aria-label="HTML 转 Markdown"><span data-icon="convert"></span><span class="nav-label">HTML 转 Markdown</span></button>
     </nav>
     <div id="document-library" class="document-library" aria-label="我的文档目录">
       <div class="library-mobile-heading"><strong>我的文档</strong><button id="close-library" class="icon-button" aria-label="关闭文档目录"><span data-icon="close"></span></button></div>
@@ -56,7 +57,7 @@
   </aside>
   <div class="app-main">
     <header class="app-header">
-      <div class="breadcrumb"><button id="mobile-library-button" class="icon-button" title="打开我的文档" aria-label="打开我的文档" aria-expanded="false" aria-controls="document-library"><span data-icon="folder"></span></button><span class="workspace-icon" data-icon="folder"></span><span class="workspace-label">工作空间</span><span class="crumb-divider">/</span><strong id="view-title">文档编辑</strong></div>
+      <div class="breadcrumb"><button id="mobile-library-button" class="icon-button" title="打开我的文档" aria-label="打开我的文档" aria-expanded="false" aria-controls="document-library"><span data-icon="folder"></span></button><button id="sidebar-toggle" class="icon-button" aria-expanded="true" aria-controls="main-sidebar" aria-label="收起左侧导航" title="收起左侧导航"><span data-icon="panel"></span></button><span class="workspace-label">工作空间</span><span class="crumb-divider">/</span><strong id="view-title">文档编辑</strong></div>
       <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>导入本地文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret" data-icon="chevron" aria-hidden="true"></span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="menu-storage">存储设置</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
     </header>
     <main id="workspace" tabindex="-1">
@@ -71,14 +72,22 @@
             <div class="tool-group"><button data-format="undo" title="撤销（⌘/Ctrl Z）" aria-label="撤销"><span data-icon="undo"></span></button><button data-format="redo" title="重做（⌘/Ctrl Shift Z）" aria-label="重做"><span data-icon="redo"></span></button></div>
             <div class="tool-group"><label class="heading-picker" title="选择标题级别"><b aria-hidden="true">H</b><span aria-hidden="true">▾</span><select id="heading-level" aria-label="选择标题级别"><option value="" selected disabled hidden>H</option><option value="1">一级标题</option><option value="2">二级标题</option><option value="3">三级标题</option><option value="4">四级标题</option><option value="5">五级标题</option></select></label><button data-format="bold" title="加粗（⌘/Ctrl B）" aria-label="加粗"><b>B</b></button><button data-format="italic" title="斜体（⌘/Ctrl I）" aria-label="斜体"><i>I</i></button><button data-format="strike" title="删除线" aria-label="删除线"><s>S</s></button></div>
             <div class="tool-group"><button data-format="quote" title="引用" aria-label="插入引用"><span data-icon="quote"></span></button><button data-format="list" title="无序列表" aria-label="插入无序列表"><span data-icon="list"></span></button><button data-format="ordered" title="有序列表" aria-label="插入有序列表"><span data-icon="ordered"></span></button><button data-format="task" title="任务清单" aria-label="插入任务清单"><span data-icon="check"></span></button><label class="alignment-picker" title="对齐方式"><span data-icon="align"></span><span aria-hidden="true">▾</span><select id="alignment-mode" aria-label="对齐方式"><option value="" selected disabled hidden>对齐方式</option><option value="left">左对齐</option><option value="center">居中对齐</option><option value="right">右对齐</option><option value="justify">两端对齐</option></select></label><button data-format="accordion" title="手风琴" aria-label="插入手风琴"><span data-icon="accordion"></span></button><button data-format="timeline" title="时间线" aria-label="插入时间线"><span data-icon="timeline"></span></button><button data-format="tabs" title="选项卡（Tabs）" aria-label="插入选项卡"><span data-icon="tabs"></span></button></div>
-            <div class="tool-group"><button data-format="link" title="链接（⌘/Ctrl K）" aria-label="插入链接"><span data-icon="link"></span></button><button data-format="image" title="插入图片链接或本地图片" aria-label="插入图片"><span data-icon="image"></span></button><button data-format="code" title="代码块" aria-label="插入代码块"><span data-icon="code"></span></button><button data-format="table" title="表格" aria-label="插入表格"><span data-icon="table"></span></button><button data-format="hr" title="分隔线" aria-label="插入分隔线"><span data-icon="minus"></span></button><button id="format-guide" title="Markdown格式说明" aria-label="Markdown格式说明"><span data-icon="help"></span></button></div>
+            <div class="tool-group"><button data-format="link" title="链接（⌘/Ctrl K）" aria-label="插入链接"><span data-icon="link"></span></button><button data-format="image" title="插入图片链接或本地图片" aria-label="插入图片"><span data-icon="image"></span></button><button data-format="code" title="代码块" aria-label="插入代码块"><span data-icon="code"></span></button><button data-format="table" title="表格" aria-label="插入表格"><span data-icon="table"></span></button><button data-format="aligned-table" title="带对齐功能的表格" aria-label="插入带对齐功能的表格"><span data-icon="table-align"></span></button><button data-format="hr" title="分隔线" aria-label="插入分隔线"><span data-icon="minus"></span></button><button id="format-guide" title="Markdown格式说明" aria-label="Markdown格式说明"><span data-icon="help"></span></button></div>
             <div class="toolbar-end"><button id="find-button" title="查找（⌘/Ctrl F）" aria-label="查找"><span data-icon="search"></span></button><button id="focus-button" title="专注模式（Esc 退出）" aria-label="切换专注模式" aria-pressed="false"><span data-icon="expand"></span></button></div>
           </div>
           <div class="editor-body"><div class="writing-area">
-          <div class="pane-headers"><div><span class="pane-dot"></span><strong>Markdown 源码</strong><span class="pane-description">表格与排版见右侧预览</span></div><div><div class="preview-tabs" role="tablist" aria-label="输出视图"><button id="preview-tab" role="tab" aria-selected="true">实时预览</button><button id="source-tab" role="tab" aria-selected="false">HTML 源码</button></div><div class="preview-actions"><button id="sync-button" class="icon-button" aria-pressed="true" title="切换同步滚动" aria-label="切换同步滚动"><span data-icon="link"></span></button><button id="copy-output" class="icon-button" title="复制 HTML 源码" aria-label="复制 HTML 源码"><span data-icon="copy"></span></button></div></div></div>
+          <div class="pane-headers"><div><span class="pane-dot"></span><strong>Markdown 源码</strong><span class="pane-description">表格与排版见右侧预览</span></div><div id="output-header"><div class="preview-tabs" role="tablist" aria-label="输出视图"><button id="preview-tab" role="tab" aria-selected="true">实时预览</button><button id="source-tab" role="tab" aria-selected="false">HTML 源码</button></div><div class="preview-actions"><button id="sync-button" class="icon-button" aria-pressed="true" title="切换同步滚动" aria-label="切换同步滚动"><span data-icon="link"></span></button><button id="copy-output" class="icon-button" title="复制 HTML 源码" aria-label="复制 HTML 源码"><span data-icon="copy"></span></button><button id="output-toggle" class="icon-button" aria-expanded="true" aria-controls="output-pane" aria-label="收起 HTML 面板" title="收起 HTML 面板"><span data-icon="panel"></span></button></div></div></div>
           <div class="split-editor" id="editor-split">
             <div class="markdown-pane"><div id="markdown-editor"><textarea aria-label="Markdown 编辑区"></textarea></div></div>
-            <div class="output-pane"><div id="markdown-preview" class="markdown-content" role="tabpanel" aria-labelledby="preview-tab"></div><div id="html-output" class="source-output" role="tabpanel" aria-labelledby="source-tab" hidden><textarea aria-label="HTML 转换结果"></textarea></div></div>
+            <div id="output-pane" class="output-pane">
+              <div id="image-layout-tools" role="group" aria-label="图片排版" hidden>
+                <label>宽度 <input type="number" name="width" min="1" max="99999" step="1" aria-label="图片宽度（像素）" placeholder="自动"> px</label>
+                <label>对齐 <select name="align" aria-label="图片对齐"><option value="inline">行内</option><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select></label>
+                <label>浮动 <select name="float" aria-label="图片浮动"><option value="none">无</option><option value="left">向左</option><option value="right">向右</option></select></label>
+                <label>边框 <select name="border" aria-label="图片边框"><option value="none">无</option><option value="solid">实线</option><option value="dashed">虚线</option></select></label>
+                <button type="button" title="完成图片排版" aria-label="完成图片排版">完成</button>
+              </div>
+              <span id="image-resize" title="拖动调整图片大小" aria-hidden="true" hidden></span><div id="markdown-preview" class="markdown-content" role="tabpanel" aria-labelledby="preview-tab"></div><div id="html-output" class="source-output" role="tabpanel" aria-labelledby="source-tab" hidden><textarea aria-label="HTML 转换结果"></textarea></div></div>
           </div>
           </div>
             <aside id="document-outline" aria-label="文档目录">

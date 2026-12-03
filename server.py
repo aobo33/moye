@@ -96,11 +96,29 @@ def user_fields(body):
     return result
 
 
+def check_contacts(db, data, current=None):
+    def phone_key(value):
+        return re.sub(r'[() -]', '', value or '')
+
+    email = data['email'].casefold()
+    phone = phone_key(data['phone'])
+    check_email = email and (current is None or email != (current['email'] or '').casefold())
+    check_phone = phone and (current is None or phone != phone_key(current['phone']))
+    if not check_email and not check_phone:
+        return
+    for other in db.execute('SELECT email, phone FROM users WHERE id != ?', (current['id'] if current else '',)):
+        if check_email and email == (other['email'] or '').casefold():
+            raise Problem(409, '该邮箱已被其他账号使用，请更换邮箱。')
+        if check_phone and phone == phone_key(other['phone']):
+            raise Problem(409, '该手机号码已被其他账号使用，请更换手机号码。')
+
+
 def create_user(db, body, registration=False):
     data = user_fields(body)
     if registration:
         require(data['email'], 400, '请填写找回密码使用的邮箱。')
     require(not db.execute('SELECT 1 FROM users WHERE account=?', (data['account'],)).fetchone(), 409, '账号已存在。')
+    check_contacts(db, data)
     db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)',
                (uuid.uuid4().hex, *data.values(), 0, new_password(body.get('password'))))
     return {}
@@ -342,6 +360,14 @@ class Handler(BaseHTTPRequestHandler):
             db.execute('UPDATE users SET hash=? WHERE id=?', (new_password(b.get('password')), session['id']))
             db.execute('DELETE FROM sessions WHERE uid=? AND token<>?', (session['id'], token))
             return {}
+        if (method, route) == ('PUT', 'profile'):
+            require(session['account'].lower() != 'guest', 403, 'guest 账号不能修改用户信息。')
+            require(b.keys() <= {'name', 'email', 'phone'}, 400, '仅可修改真实名称、邮箱和手机号码。')
+            data = user_fields({**public(session), **b})
+            check_contacts(db, data, session)
+            db.execute('UPDATE users SET name=?, email=?, phone=? WHERE id=?',
+                       (data['name'], data['email'], data['phone'], session['id']))
+            return {'user': {**public(session), **data}}
         if route == 'workspace':
             if method == 'GET':
                 return cloud_get(session['account'])
@@ -364,6 +390,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         if method == 'PUT':
             data = user_fields(b)
+            check_contacts(db, data, target)
             require(not target['admin'] or data['account'] == target['account'], 400, '系统管理员的登录账号不可修改。')
             require(not db.execute('SELECT 1 FROM users WHERE account=? AND id<>?', (data['account'], target['id'])).fetchone(), 409, '账号已存在。')
             if b.get('password'):
