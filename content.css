@@ -50,3 +50,4 @@
 .markdown-content [data-list-style=lower-alpha] > li{list-style-type:lower-alpha}
 .markdown-content [data-list-style=chinese] > li{list-style-type:cjk-ideographic}
 .markdown-content [data-list-style] > li::marker{color:var(--content-green)}
+.markdown-content [data-list-style=upper-alpha] > li{list-style-type:upper-alpha}

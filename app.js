@@ -409,9 +409,10 @@
       'Cmd-F': 'find', 'Ctrl-F': 'find',
       'Shift-Cmd-F': 'replace', 'Shift-Ctrl-F': 'replace',
       'Cmd-S': saveMarkdown, 'Ctrl-S': saveMarkdown,
-      Enter: 'newlineAndIndentContinueMarkdownList', Tab: (cm) => cm.execCommand('insertSoftTab')
+      Enter: continueList, Tab: (cm) => cm.execCommand('insertSoftTab')
     };
     editor.cm.setOption('extraKeys', keys);
+    bindContextToolbar(editor.cm);
     sourceEditor = CodeMirror.fromTextArea($('#html-output textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, readOnly: true, viewportMargin: 20 });
     sourceEditor.getInputField().setAttribute('aria-label', 'HTML 转换结果');
     htmlInput = CodeMirror.fromTextArea($('#html-input textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, tabSize: 2 });
@@ -426,6 +427,124 @@
     });
     new ResizeObserver(() => refreshEditors()).observe($('#workspace'));
   }
+  function continueList(cm) {
+    if (cm.getOption('readOnly')) return CodeMirror.Pass;
+    const cursor = cm.getCursor();
+    const line = cm.getLine(cursor.line);
+    const indent = /^[ \t]*/.exec(line)[0];
+    if (cm.somethingSelected() || cm.listSelections().length !== 1 ||
+        !MoyeListMarkers.hasMarker(line)) {
+      return cm.execCommand('newlineAndIndent');
+    }
+
+    // Resolve ambiguous markers (H, I, J) and repeated source numbers (1, 1, 1)
+    // from preceding siblings. Deeper items belong to the previous sibling.
+    const siblings = [];
+    let nested = false;
+    for (let i = cursor.line - 1; i >= 0; i--) {
+      const previous = cm.getLine(i);
+      const width = /^[ \t]*/.exec(previous)[0].length;
+      if (!previous.trim()) break;
+      if (width < indent.length) { nested = Boolean(MoyeListMarkers.read(previous)); break; }
+      if (width > indent.length) continue;
+      if (!MoyeListMarkers.hasMarker(previous)) break;
+      siblings.push(previous);
+    }
+    if (inCodeContext(cm, !nested, {line:cursor.line, ch:indent.length + 1})) return cm.execCommand('newlineAndIndent');
+    let last;
+    for (const previous of siblings.reverse()) {
+      const item = MoyeListMarkers.read(previous, last?.style);
+      if (item && item.style === last?.style) item.value = Math.max(item.value, last.value + 1);
+      last = item;
+    }
+    const item = MoyeListMarkers.read(line, last?.style);
+    if (!item || cursor.ch < item.length) return cm.execCommand('newlineAndIndent');
+    if (item.style === last?.style) item.value = Math.max(item.value, last.value + 1);
+    const body = line.slice(item.length);
+    const task = /^\[[ xX]\](?:[ \t]+|$)/.exec(body);
+    if (!(task ? body.slice(task[0].length) : body).trim()) {
+      cm.replaceRange('', {line:cursor.line, ch:0}, {line:cursor.line, ch:line.length}, '+input');
+      return;
+    }
+    cm.replaceSelection('\n' + indent + MoyeListMarkers.next(item) + item.space + (task ? '[ ] ' : ''), 'end', '+input');
+  }
+
+  function bindContextToolbar(cm) {
+    const pane = $('.markdown-pane');
+    const bar = $('#context-toolbar');
+    const wrapper = cm.getWrapperElement();
+    const symbols = {bold:'<b>B</b>', italic:'<i>I</i>', underline:'<u>U</u>',
+      strike:'<s>S</s>', sup:'x<sup>2</sup>', sub:'x<sub>2</sub>'};
+    const groups = {
+      blank: [['heading','标题'], ['list','无序列表'], ['ordered','有序列表'], ['table','表格'], ['quote','引用'], ['link','超链接']],
+      selection: [['bold','加粗'], ['italic','斜体'], ['underline','下划线'], ['strike','删除线'],
+        ['sup','上标'], ['sub','下标'], ['quote','引用'], ['link','超链接']]
+    };
+    for (const [mode, actions] of Object.entries(groups)) {
+      const group = document.createElement('div');
+      group.dataset.mode = mode;
+      for (const [action, label] of actions) {
+        if (action === 'heading') {
+          const picker = $('#heading-level').parentElement.cloneNode(true);
+          const select = picker.querySelector('select');
+          select.removeAttribute('id');
+          select.setAttribute('aria-label', '标题');
+          select.addEventListener('change', () => {
+            format('heading', Number(select.value));
+            select.value = '';
+            hide();
+          });
+          group.append(picker);
+        } else {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.title = label;
+          button.setAttribute('aria-label', label);
+          button.innerHTML = symbols[action] || icon(action);
+          button.addEventListener('mousedown', event => event.preventDefault());
+          button.addEventListener('click', () => {
+            format(action);
+            hide();
+          });
+          group.append(button);
+        }
+      }
+      bar.append(group);
+    }
+    function hide() { bar.hidden = true; }
+    function show(mode) {
+      if (!activeDoc() || !cm.hasFocus() || cm.getOption('readOnly') || cm.listSelections().length !== 1) return hide();
+      const pos = cm.getCursor('head');
+      const cursor = cm.cursorCoords(pos, 'window');
+      const bounds = pane.getBoundingClientRect();
+      if (cursor.bottom <= bounds.top || cursor.top >= bounds.bottom) return hide();
+      for (const group of bar.children) group.hidden = group.dataset.mode !== mode;
+      bar.hidden = false;
+      const left = cursor.left - bounds.left + (mode === 'blank' ? 16 : 0);
+      const top = cursor.top - bounds.top;
+      const above = top - bar.offsetHeight - 5;
+      const below = cursor.bottom - bounds.top + 5;
+      const preferredTop = mode === 'blank' ? top : above >= 0 ? above : below;
+      bar.style.left = Math.max(0, Math.min(left, pane.clientWidth - bar.offsetWidth)) + 'px';
+      bar.style.top = Math.max(0, Math.min(preferredTop, pane.clientHeight - bar.offsetHeight)) + 'px';
+    }
+    cm.on('cursorActivity', () => cm.somethingSelected() ? show('selection') : hide());
+    wrapper.addEventListener('click', event => {
+      if (event.target.closest('.CodeMirror-gutters, .CodeMirror-dialog')) return hide();
+      if (cm.somethingSelected()) show('selection');
+      else if (!cm.getLine(cm.getCursor().line).trim()) show('blank');
+    });
+    cm.on('changes', hide);
+    cm.on('scroll', hide);
+    cm.on('blur', () => requestAnimationFrame(() => {
+      if (!cm.hasFocus() && !bar.contains(document.activeElement)) hide();
+    }));
+    wrapper.addEventListener('keydown', hide, true);
+    wrapper.addEventListener('compositionstart', hide);
+    document.addEventListener('pointerdown', event => { if (!bar.contains(event.target)) hide(); });
+    window.addEventListener('resize', hide);
+  }
+
   function refreshEditors() {
     requestAnimationFrame(() => {
       if (currentView === 'html-markdown') {
@@ -646,51 +765,57 @@
     name: 'moyeList',
     level: 'block',
     start(source) {
-      const match = /\n(?= {0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLC]{1,7}\.|[a-zA-Z]\.|[一二三四五六七八九十]+\.)[ \t]+\S)/.exec(source);
+      const match = /\n(?= {0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLCDM]+\.|[a-zA-Z]\.|[零一二三四五六七八九十百千万]+\.)[ \t]+\S)/.exec(source);
       return match ? match.index + 1 : undefined;
     },
     tokenizer(source) {
-      const kinds = {bullet: /^[*+-](?=\s)/, decimal: /^\d{1,9}(?=[.)])/, roman: /^[IVXLC]+\.(?=\s)/, alpha: /^[a-zA-Z]\.(?=\s)/, chinese: /^[一二三四五六七八九十]+\.(?=\s)/};
-      const kind = Object.keys(kinds).find(name => kinds[name].test(source));
-      if (!kind) return;
-      const markerPattern = kind === 'bullet' ? '[*+-]' : kind === 'decimal' ? '\\d{1,9}[.)]' : kind === 'roman' ? '[IVXLC]+\\.' : kind === 'alpha' ? '[a-zA-Z]\\.' : '[一二三四五六七八九十]+\\.';
-      const itemStart = new RegExp('^ {0,3}(?:' + markerPattern + ')[ \\t]+\\S');
-      const anyListStart = /^ {0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLC]+\.|[a-zA-Z]\.|[一二三四五六七八九十]+\.)[ \t]+\S/;
+      const first = MoyeListMarkers.read(source);
+      if (!first || !/^ {0,3}$/.test(first.indent)) return;
       const items = [];
-      let consumed = 0;
-      while (consumed < source.length && itemStart.test(source.slice(consumed))) {
-        const rest = source.slice(consumed);
-        const marker = new RegExp('^ {0,3}' + markerPattern + '[ \\t]+').exec(rest)[0];
-        const indent = marker.length;
-        const lines = rest.split('\n');
-        const content = [rest.slice(indent).split('\n')[0]];
-        let index = 1;
-        for (; index < lines.length; index++) {
-          const text = lines[index];
-          if (anyListStart.test(text) && !/^\s/.test(text)) break;
-          if (text.trim() && !/^\s/.test(text)) break;
-          content.push(text.replace(new RegExp('^ {1,' + Math.min(indent, 4) + '}'), ''));
+      const lines = source.split('\n');
+      let index = 0, consumed = 0;
+      while (index < lines.length) {
+        const marker = MoyeListMarkers.read(lines[index], first.style);
+        if (!marker || marker.indent !== first.indent || marker.style !== first.style) break;
+        const body = [lines[index].slice(marker.length)];
+        consumed += lines[index++].length + 1;
+        while (index < lines.length) {
+          const line = lines[index];
+          const indent = /^[ \t]*/.exec(line)[0].length;
+          if (line.trim() && indent <= first.indent.length) break;
+          body.push(line.slice(Math.min(indent, marker.length)));
+          consumed += line.length + 1;
+          index++;
         }
-        const raw = lines.slice(0, index).join('\n');
-        const body = content.join('\n');
-        const task = /^\[([ xX])\][ \t]+/.exec(body);
-        const text = task ? body.slice(task[0].length) : body;
-        items.push({checked: task ? task[1] !== ' ' : null, tokens: this.lexer.blockTokens(text, [])});
-        consumed += raw.length + (index < lines.length ? 1 : 0);
+        const text = body.join('\n');
+        const task = /^\[([ xX])\](?:[ \t]+|$)/.exec(text);
+        items.push({checked: task ? task[1] !== ' ' : null, tokens: this.lexer.blockTokens(task ? text.slice(task[0].length) : text, [])});
       }
-      if (!items.length) return;
-      const style = kind === 'decimal' ? 'decimal' : kind === 'roman' ? 'upper-roman' : kind === 'alpha' ? 'lower-alpha' : kind === 'chinese' ? 'chinese' : /^\*/.test(source) ? 'square' : /^\+/.test(source) ? 'circle' : 'disc';
-      return {type: 'moyeList', raw: source.slice(0, consumed), ordered: kind !== 'bullet', style, items};
+      return {type:'moyeList', raw:source.slice(0, consumed), first, items};
     },
     renderer(token) {
-      const tag = token.ordered ? 'ol' : 'ul';
-      return '<' + tag + ' class="moye-list" data-list-style="' + token.style + '">' +
+      const tag = token.first.ordered ? 'ol' : 'ul';
+      const start = token.first.ordered && token.first.value !== 1 ? ' start="' + token.first.value + '"' : '';
+      return '<' + tag + start + ' class="moye-list" data-list-style="' + token.first.style + '">' +
         token.items.map(item => {
           const checkbox = item.checked === null ? '' : '<input type="checkbox" disabled' + (item.checked ? ' checked' : '') + '> ';
           return '<li' + (item.checked === null ? '' : ' class="task-list-item"') + '>' + checkbox + this.parser.parse(item.tokens) + '</li>';
         }).join('') + '</' + tag + '>\n';
     }
-  }]});;
+  }, {
+    name: 'moyeScript',
+    level: 'inline',
+    start(source) { return source.indexOf('^'); },
+    tokenizer(source) {
+      const match = /^(\^{1,2})(?![\s^])((?:\\[^\n]|[^\\^\n])+?)\1(?!\^)/.exec(source);
+      if (!match || /\s$/.test(match[2])) return;
+      return {type:'moyeScript', raw:match[0], subscript:match[1] === '^^', tokens:this.lexer.inlineTokens(match[2])};
+    },
+    renderer(token) {
+      const tag = token.subscript ? 'sub' : 'sup';
+      return '<' + tag + '>' + this.parser.parseInline(token.tokens) + '</' + tag + '>';
+    }
+  }]});
 
   function markdownFragment(html) {
     const fragment = MoyeImages.fragment(html, safeFragment);
@@ -862,16 +987,21 @@
     const selected = cm.getSelection();
     cm.focus();
     if (type === 'undo' || type === 'redo') { cm[type](); return; }
-    const wraps = { bold: ['**', '**', '重点内容'], italic: ['*', '*', '强调内容'], strike: ['~~', '~~', '删除内容'] };
+    const wraps = { underline: ['<u>', '</u>', '下划线'], sup: ['^', '^', '上标'], sub: ['^^', '^^', '下标'], bold: ['**', '**', '重点内容'], italic: ['*', '*', '强调内容'], strike: ['~~', '~~', '删除内容'] };
     if (wraps[type]) {
       const [before, after, fallback] = wraps[type];
       const start = cm.indexFromPos(cm.getCursor('from'));
+      if ((type === 'sup' || type === 'sub') && selected) {
+        const result = selected.replace(/\S(?:[^\n]*\S)?/g, text => before + text + after);
+        cm.replaceSelection(result, 'end', '+input');
+        return;
+      }
       cm.replaceSelection(before + (selected || fallback) + after, 'around');
       cm.setSelection(cm.posFromIndex(start + before.length), cm.posFromIndex(start + before.length + (selected || fallback).length));
       return;
     }
     if (!selected && (type === 'list' || type === 'ordered')) {
-      const template = type === 'list' ? '- Item 1\n    - Item 1.1\n- Item 2' : '1. Item 1\n    1. Item 1.1\n2. Item 2';
+      const template = type === 'list' ? '- Item 1\n    + Item 1.1\n- Item 2' : '1. Item 1\n    1. Item 1.1\n2. Item 2';
       const cursor = cm.getCursor();
       const line = cm.getLine(cursor.line);
       const before = line.slice(0, cursor.ch).trim() ? '\n\n' : '';
@@ -991,8 +1121,7 @@
     const tables = normalizeConversionTables(holder);
     return { markdown: turndown.turndown(holder), tables, hasTable };
   }
-  function inCodeContext(cm) {
-    const cursor = cm.getCursor('from');
+  function inCodeContext(cm, checkIndent = true, cursor = cm.getCursor('from')) {
     const prefix = cm.getRange({ line: 0, ch: 0 }, cursor);
     let fence = null;
     for (const line of prefix.split('\n')) {
@@ -1002,7 +1131,7 @@
       else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = null;
     }
     const token = cm.getTokenAt(cursor);
-    return Boolean(fence || (token.type && token.type.split(' ').includes('comment')) || /^ {4}|^\t/.test(cm.getLine(cursor.line)));
+    return Boolean(fence || (token.type && token.type.split(' ').includes('comment')) || (checkIndent && /^ {4}|^\t/.test(cm.getLine(cursor.line))));
   }
   function tabSeparatedTable(text) {
     if (!text.includes('\t')) return null;
@@ -1408,6 +1537,8 @@
         };
         source.value = [
           welcome.trimEnd(),
+          '## 字体样式',
+          '上标用一对 `^`，下标用一对 `^^`。例如，`x^2^` 显示为 x^2^，`H^^2^^O` 显示为 H^^2^^O。',
           '## 对齐方式',
           '在工具栏选择对齐方式，即可设置当前行或所选段落。下面四段分别演示不同的排版效果。',
           '::: left\n左对齐 · 今天的会议记录\n:::',

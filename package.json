@@ -6,7 +6,7 @@
   "scripts": {
     "start": "python3 server.py",
     "sync-styles": "node scripts/sync-export-style.mjs",
-    "check": "node --check app.js && node --check account.js && node --check directory.js && node scripts/sync-export-style.mjs --check",
+    "check": "node --check app.js && node --check assets/list-markers.js && node --check account.js && node --check directory.js && node scripts/sync-export-style.mjs --check",
     "test": "playwright test"
   },
   "devDependencies": {

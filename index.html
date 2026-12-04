@@ -27,6 +27,7 @@
   <script defer src="directory.js"></script>
   <script defer src="account.js"></script>
   <script defer src="assets/image-layout.js"></script>
+  <script defer src="assets/list-markers.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body class="at-login">
@@ -78,7 +79,7 @@
           <div class="editor-body"><div class="writing-area">
           <div class="pane-headers"><div><span class="pane-dot"></span><strong>Markdown 源码</strong><span class="pane-description">表格与排版见右侧预览</span></div><div id="output-header"><div class="preview-tabs" role="tablist" aria-label="输出视图"><button id="preview-tab" role="tab" aria-selected="true">实时预览</button><button id="source-tab" role="tab" aria-selected="false">HTML 源码</button></div><div class="preview-actions"><button id="sync-button" class="icon-button" aria-pressed="true" title="切换同步滚动" aria-label="切换同步滚动"><span data-icon="link"></span></button><button id="copy-output" class="icon-button" title="复制 HTML 源码" aria-label="复制 HTML 源码"><span data-icon="copy"></span></button><button id="output-toggle" class="icon-button" aria-expanded="true" aria-controls="output-pane" aria-label="收起 HTML 面板" title="收起 HTML 面板"><span data-icon="panel"></span></button></div></div></div>
           <div class="split-editor" id="editor-split">
-            <div class="markdown-pane"><div id="markdown-editor"><textarea aria-label="Markdown 编辑区"></textarea></div></div>
+            <div class="markdown-pane"><div id="markdown-editor"><textarea aria-label="Markdown 编辑区"></textarea></div><div id="context-toolbar" role="toolbar" aria-label="Markdown 快捷格式" hidden></div></div>
             <div id="output-pane" class="output-pane">
               <div id="image-layout-tools" role="group" aria-label="图片排版" hidden>
                 <label>宽度 <input type="number" name="width" min="1" max="99999" step="1" aria-label="图片宽度（像素）" placeholder="自动"> px</label>

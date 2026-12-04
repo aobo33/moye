@@ -186,3 +186,11 @@ body.dark{--bg:#1b221f;--surface:#222c26;--side:#1f2922;--line:#354236;--text:#d
 .markdown-content table :is(th,td)[align=center]{text-align:center}
 .markdown-content table :is(th,td)[align=right]{text-align:right}
 .markdown-content table :is(th,td)[align=left]{text-align:left}
+
+#context-toolbar{position:absolute;z-index:12;max-width:100%;padding:3px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--green);box-shadow:0 3px 12px #19352824}
+#context-toolbar>div{display:flex;flex-wrap:wrap;align-items:center}
+#context-toolbar :is(button,.heading-picker){display:inline-flex;align-items:center;justify-content:center;width:29px;height:28px;padding:0;border-radius:4px;font-size:15px;line-height:1}
+#context-toolbar :is(button,.heading-picker):hover{background:var(--green-soft)}
+#context-toolbar :is(sup,sub){font-size:9px;align-self:flex-start;margin-top:3px}
+#context-toolbar sub{align-self:flex-end;margin:0 0 3px}
+#context-toolbar .icon{width:15px;height:15px}

@@ -463,7 +463,7 @@ test('heading selector and list buttons insert the requested Markdown', async ({
     await expect(page.locator('#markdown-preview h' + level)).toHaveText('编辑标题');
   }
   for (const [action, tag, template] of [
-    ['插入无序列表','ul','- Item 1\n    - Item 1.1\n- Item 2'],
+    ['插入无序列表','ul','- Item 1\n    + Item 1.1\n- Item 2'],
     ['插入有序列表','ol','1. Item 1\n    1. Item 1.1\n2. Item 2']
   ]) {
     await setMarkdown(page, '');
@@ -782,4 +782,81 @@ test('list markers choose bullets and nested ordered numbering styles', async ({
   await page.setContent(html.text);
   await expect(page.locator('main [data-list-style=chinese] > li').first()).toHaveCSS('list-style-type', 'cjk-ideographic');
   await expect(page.locator('main [data-list-style=circle] > li').first()).toHaveCSS('list-style-type', 'circle');
+});
+
+test('caret scripts render inline and export, leaving code and escapes literal', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, 'x^2^ 和 H^^2^^O，^**上标**^。 `^代码^` 和 \\^原文\\^。\n\n```md\n^^示例^^\n```');
+  const preview = page.locator('#markdown-preview');
+  await expect(preview.locator('sup')).toHaveText(['2','上标']);
+  await expect(preview.locator('sub')).toHaveText('2');
+  await expect(preview.locator('sup strong')).toHaveText('上标');
+  await expect(preview.locator('code')).toHaveText(['^代码^','^^示例^^']);
+  await expect(preview).toContainText('^原文^');
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  expect(html.text).toContain('x<sup>2</sup>');
+  expect(html.text).toContain('H<sub>2</sub>O');
+});
+
+test('Enter increments ordered markers, continues bullets and exits empty items', async ({page}) => {
+  await open(page);
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  for (const [before, after] of [
+    ['9. 项目','9. 项目\n10. '], ['5) 内容','5) 内容\n6) '],
+    ['1. 一\n1. 二','1. 一\n1. 二\n3. '],
+    ['1. 项目\n    IX. 子项','1. 项目\n    IX. 子项\n    X. '],
+    ['z. 项目\naa. 子项','z. 项目\naa. 子项\nab. '],
+    ['十九. 条目','十九. 条目\n二十. '],
+    ['- 项目','- 项目\n- '], ['+ 项目','+ 项目\n+ '],
+    ['- 主项\n    * 项目','- 主项\n    * 项目\n    * '],
+    ['+ 子项`注释`','+ 子项`注释`\n+ '], ['- [x] 完成','- [x] 完成\n- [ ] '], ['1. ',''],
+    ['普通文字','普通文字\n'], ['```md\n1. 代码','```md\n1. 代码\n']
+  ]) {
+    await cm.evaluate((el, text) => {
+      const cm = el.CodeMirror;
+      cm.setValue(text); cm.setCursor(cm.posFromIndex(text.length)); cm.focus();
+    }, before);
+    await page.keyboard.press('Enter');
+    expect(await cm.evaluate(el => el.CodeMirror.getValue()), before).toBe(after);
+  }
+});
+
+test('blank line and selected text expose contextual editing actions', async ({page}) => {
+  await open(page);
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  const toolbar = page.getByRole('toolbar', {name:'Markdown 快捷格式'});
+  await setMarkdown(page, '正文\n\n结尾');
+  const point = await cm.evaluate(el => el.CodeMirror.charCoords({line:1,ch:0}, 'window'));
+  await page.mouse.click(point.left + 2, (point.top + point.bottom) / 2);
+  await expect(toolbar.getByRole('combobox', {name:'标题'})).toBeVisible();
+  await expect(toolbar.getByRole('button')).toHaveCount(5);
+  await toolbar.getByRole('combobox').selectOption('3');
+  await expect(toolbar).toBeHidden();
+  expect(await cm.evaluate(el => el.CodeMirror.getLine(1))).toBe('### ');
+  for (const [action, tag] of [['加粗','strong'],['斜体','em'],['下划线','u'],['删除线','del'],['上标','sup'],['下标','sub'],['引用','blockquote']]) {
+    await setMarkdown(page, '选中文字');
+    const [from, to] = await cm.evaluate(el => [0, 4].map(ch => el.CodeMirror.cursorCoords({line:0,ch}, 'window')));
+    const y = (from.top + from.bottom) / 2;
+    await page.mouse.move(from.left, y);
+    await page.mouse.down();
+    await page.mouse.move(to.left, y, {steps:6});
+    await page.mouse.up();
+    await expect(toolbar.getByRole('button')).toHaveCount(8);
+    await toolbar.getByRole('button',{name:action,exact:true}).click();
+    await expect(page.locator('#markdown-preview ' + tag).filter({hasText:'选中文字'})).toHaveText('选中文字');
+    await expect(toolbar).toBeHidden();
+  }
+  await cm.evaluate(el => {
+    const cm = el.CodeMirror; cm.setValue('链接'); cm.focus(); cm.setSelection({line:0,ch:0},{line:0,ch:2});
+  });
+  await toolbar.getByRole('button',{name:'超链接'}).click();
+  await expect(page.locator('#insert-text')).toHaveValue('链接');
+  await page.locator('#insert-url').fill('https://example.com/');
+  await page.locator('#insert-form button[type=submit]').click();
+  await expect(page.locator('#markdown-preview a')).toHaveText('链接');
+  await setMarkdown(page, '正文\n\n结尾');
+  await page.mouse.click(point.left + 2, (point.top + point.bottom) / 2);
+  await expect(toolbar).toBeVisible();
+  await page.keyboard.insertText('输入');
+  await expect(toolbar).toBeHidden();
 });
