@@ -56,3 +56,7 @@ body:not(.at-login) #login-page{display:none}
   .guide-panes{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr))}
   .guide-pane + .guide-pane{border-left:0;border-top:1px solid var(--line)}
 }
+
+.storage-choice-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.storage-choice[aria-current="true"]{border-color:var(--green);background:var(--green-soft)}
+.storage-current{display:inline-flex;align-items:center;gap:4px;border-radius:1em;padding:2px 8px;background:var(--surface);color:var(--green);font-size:12px;font-weight:600;white-space:nowrap}

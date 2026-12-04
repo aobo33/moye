@@ -26,6 +26,11 @@ async function login(page, account='admin', pwd=adminPass) {
   await expect(page.locator('#user-name')).toBeVisible();
 }
 async function menu(page, action) { await page.locator('#user-button').click(); await page.locator(action).click(); }
+async function expectCurrentStorage(page, title) {
+  const current = page.locator('.storage-choice[aria-current="true"]');
+  await expect(current.locator('strong')).toHaveText(title);
+  await expect(current.locator('.storage-current')).toContainText('当前使用');
+}
 async function createUser(request, name) {
   const signed=await request.post(url+'api/login',{headers:{'X-Moye-Request':'1'},data:{account:'admin',password:adminPass}});
   const {user}=await signed.json();
@@ -49,6 +54,7 @@ test('tourist login and profile controls respect the guest boundary',async({page
   await page.getByRole('button',{name:'存储设置', exact:true}).click();
   await expect(page.getByRole('dialog',{name:'存储设置'})).toBeVisible();
   await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/default/');
+  await expectCurrentStorage(page, '浏览器草稿');
   await expect(page.locator('#pick-local')).toHaveCount(0);
   await expect(page.locator('#admin-entry')).toBeHidden();
   expect((await page.request.get(url+'api/workspace')).status()).toBe(401);
@@ -72,6 +78,7 @@ test('named guest keeps its storage location and cannot change or recover its pa
   expect((await request.post(url + 'api/recover', {headers, data:{account:' GUEST ',email:'guest@example.com'}})).status()).toBe(403);
   await menu(page, '#menu-storage');
   await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/Guest/');
+  await expectCurrentStorage(page, '线上云盘目录');
   await expect(page.locator('#pick-local, #use-cloud')).toHaveCount(0);
 
   // Simulate the local directory saved by this account before the restriction.
@@ -83,6 +90,7 @@ test('named guest keeps its storage location and cannot change or recover its pa
   await expect(page.locator('#user-name')).toBeVisible();
   await menu(page, '#menu-storage');
   await expect(page.locator('.storage-choice code')).toHaveText('已有目录');
+  await expectCurrentStorage(page, '本地存储目录');
   await expect(page.locator('#pick-local, #use-cloud')).toHaveCount(0);
 });
 
@@ -154,11 +162,14 @@ test('local directory reads and writes files, remembers handle and keeps cloud s
   expect(await disk()).toBe('# 本地修改');
   await page.reload(); await expect(page.locator('#markdown-preview h1')).toHaveText('本地修改');
   await page.evaluate(async()=>{const f=await (await window.showDirectoryPicker()).getFileHandle('已有文件.md');const w=await f.createWritable();await w.write('# 外部更新');await w.close();});
-  await menu(page,'#menu-storage'); await page.locator('#reread-local').click(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
+  await menu(page,'#menu-storage');
+  await expectCurrentStorage(page, '本地存储目录');
+  await page.locator('#reread-local').click(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
   await menu(page,'#menu-storage'); await page.locator('#use-cloud').click();
   await expect(page.getByRole('dialog',{name:'存储设置'})).toBeHidden();
   await menu(page,'#menu-storage');
   await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/local_user/');
+  await expectCurrentStorage(page, '线上云盘目录');
   await expect(page.locator('#use-cloud')).toHaveCount(0);
   await page.getByRole('button',{name:'关闭', exact:true}).click();
   await expect(page.locator('.document-row')).toHaveCount(0);

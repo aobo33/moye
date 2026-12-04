@@ -198,16 +198,27 @@
     if (panel.open) panel.close();
   }
   function storage() {
-    const localMode = source?.mode === 'local';
+    const mode = user ? source?.mode : 'browser';
+    const localMode = mode === 'local';
+    function choice(key, title, body) {
+      const current = mode === key;
+      const badge = current ? '<span class="storage-current"><span aria-hidden="true">✓</span> 当前使用</span>' : '';
+      return '<section class="storage-choice"' + (current ? ' aria-current="true"' : '') + '>' +
+        '<div class="storage-choice-title"><strong>' + title + '</strong>' + badge + '</div>' + body + '</section>';
+    }
     if (hasFixedSettings()) {
       const location = localMode ? source.label : cloudPath();
-      dialog('存储设置','<section class="storage-choice"><strong>' + (localMode ? '本地存储目录' : '线上云盘目录') +
-        '</strong><code>' + esc(location) + '</code><small>guest 账号的存储位置固定。</small></section>');
+      dialog('存储设置', choice(localMode ? 'local' : 'cloud', localMode ? '本地存储目录' : '线上云盘目录',
+        '<code>' + esc(location) + '</code><small>guest 账号的存储位置固定。</small>'));
       return;
     }
-    const path = esc(cloudPath());
-    let html = '<section class="storage-choice"><strong>线上云盘目录</strong><code>' + path + '</code><small>按登录账号自动分配</small>' + (localMode ? '<button class="button button-outline" id="use-cloud">切换至线上云盘</button>' : '') + '</section>';
-    html += '<section class="storage-choice"><strong>本地存储目录</strong><small>' + (localMode ? '当前目录：' + esc(source.label) : '打开电脑目录中的 Markdown 文件') + '</small>' + (user ? '<button id="pick-local" class="button button-outline">选择本地目录</button>' + (localMode ? '<button id="reread-local" class="button button-outline">重新读取目录</button>' : '') : '') + '</section><p>' + (user ? '切换后打开目标目录已有的文档，原目录中的文档继续保留。' : '游客模式不支持目录读写。可以在浏览器中编辑和下载文档。') + '</p>';
+    let html = user ? '' : choice('browser', '浏览器草稿', '<small>游客文档保存在当前浏览器。</small>');
+    html += choice('cloud', '线上云盘目录', '<code>' + esc(cloudPath()) + '</code><small>按登录账号自动分配</small>' +
+      (localMode ? '<button class="button button-outline" id="use-cloud">切换至线上云盘</button>' : ''));
+    html += choice('local', '本地存储目录', '<small>' + (localMode ? '当前目录：' + esc(source.label) : '打开电脑目录中的 Markdown 文件') + '</small>' +
+      (user ? '<button id="pick-local" class="button button-outline">选择本地目录</button>' : '') +
+      (localMode ? '<button id="reread-local" class="button button-outline">重新读取目录</button>' : ''));
+    html += '<p>' + (user ? '切换后打开目标目录已有的文档，原目录中的文档继续保留。' : '游客模式不支持目录读写。可以在浏览器中编辑和下载文档。') + '</p>';
     dialog('存储设置',html);
     if (!user) return;
     if ($('#use-cloud')) $('#use-cloud').onclick = guarded(async () => { await editor.flush(); await activate(await cloud(),true); });
