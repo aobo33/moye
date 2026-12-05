@@ -1853,7 +1853,7 @@
         source.on('changes', foldImageData);
         source.on('change', render);
         source.setValue([
-          welcome.trimEnd(),
+          welcome.replace('你的本地 Markdown 工作空间', '你的私有 Markdown 工作空间，支持云端和本地目录，同时兼顾便捷与隐私性').trimEnd(),
           '## 字体样式',
           '上标用一对 `^`，下标用一对 `^^`。例如，`x^2^` 显示为 x^2^，`H^^2^^O` 显示为 H^^2^^O。',
           '## 对齐方式',
