@@ -683,3 +683,17 @@ test('local folder paths are optional and are filled only when the browser can r
   await expect(page.locator('.folder-location')).toContainText('尚未记录完整路径');
   await page.locator('#cancel-folder').click();
 });
+
+test('draw.io adapter is embeddable from the local service without relaxing other pages', async ({request}) => {
+  const adapter = await request.get(url+'vendor/drawio/drawio.html');
+  expect(adapter.status()).toBe(200);
+  expect(adapter.headers()['x-frame-options']).toBe('SAMEORIGIN');
+  expect(adapter.headers()['content-security-policy']).toBeUndefined();
+  expect(adapter.headers()['content-type']).toContain('text/html');
+  const editor = await request.get(url+'vendor/drawio/editor/Editor.js');
+  expect(editor.status()).toBe(200);
+  expect(editor.headers()['x-frame-options']).toBe('DENY');
+  const font = await request.get(url+'vendor/drawio/editor/font/graph.iconfont.eot');
+  expect(font.status()).toBe(200);
+  expect(font.headers()['content-type']).toBe('application/vnd.ms-fontobject');
+});

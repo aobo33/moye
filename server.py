@@ -254,7 +254,7 @@ def cloud_put(user, body):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send_data(self, code, payload, mime='application/json; charset=utf-8'):
+    def send_data(self, code, payload, mime='application/json; charset=utf-8', frame='DENY'):
         if not isinstance(payload, bytes):
             payload = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(code)
@@ -262,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Frame-Options', frame)
         if getattr(self, 'cookie', None):
             self.send_header('Set-Cookie', self.cookie)
         self.end_headers()
@@ -286,7 +286,9 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.command == 'GET' and path.startswith('/moye/') and allowed and not any(p in ('.','..','') for p in relative.split('/')), 404, '文件不存在。')
                 file = ROOT / relative
                 require(file.is_file() and ROOT in file.resolve().parents, 404, '文件不存在。')
-                self.send_data(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
+                mime = mimetypes.guess_type(file.name)[0] or {'.eot': 'application/vnd.ms-fontobject'}.get(file.suffix.lower(), 'application/octet-stream')
+                # The draw.io adapter is embedded by the editor page itself.
+                self.send_data(200, file.read_bytes(), mime, 'SAMEORIGIN' if relative == 'vendor/drawio/drawio.html' else 'DENY')
                 return
             body = {}
             if self.command != 'GET':

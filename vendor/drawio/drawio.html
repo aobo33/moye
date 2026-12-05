@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>draw.io · 墨页</title>
+  <link rel="stylesheet" href="./editor/grapheditor.css">
+  <style>
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    #moye-drawio-error { display: none; position: fixed; inset: 0; z-index: 10000; padding: 32px; background: #fff; color: #7a2f25; font: 14px/1.7 system-ui, sans-serif; }
+  </style>
+</head>
+<body class="geEditor">
+  <div id="moye-drawio-error" role="alert"></div>
+  <script src="./drawio-resources.js"></script>
+  <script src="./drawio-config.js"></script>
+  <script src="./editor/Init.js"></script>
+  <script src="./editor/lib/pako.min.js"></script>
+  <script src="./editor/lib/base64.js"></script>
+  <script src="./editor/jscolor/jscolor.js"></script>
+  <script src="./editor/lib/purify.min.js"></script>
+  <script src="./mxgraph/mxClient.js"></script>
+  <script src="./drawio-bootstrap.js"></script>
+  <script src="./editor/Editor.js"></script>
+  <script src="./editor/EditorUi.js"></script>
+  <script src="./editor/Sidebar.js"></script>
+  <script src="./editor/Graph.js"></script>
+  <script src="./editor/Format.js"></script>
+  <script src="./editor/Shapes.js"></script>
+  <script src="./editor/Actions.js"></script>
+  <script src="./editor/Menus.js"></script>
+  <script src="./editor/Toolbar.js"></script>
+  <script src="./editor/Dialogs.js"></script>
+  <script src="./drawio-app.js"></script>
+</body>
+</html>

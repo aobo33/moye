@@ -6,7 +6,15 @@
 
 1.0.1 已修复富文本 HTML 合并表格转换时仍输出整张 HTML 的问题；支持展开跨行、跨列单元格，自动识别常见业务字段表头，并在转换状态中提示处理结果。
 
-当前版本 **V1.4.0**。支持账号登录、游客体验、管理员用户管理、线上云盘和本地目录。
+当前版本 **V1.5.0**。支持账号登录、游客体验、管理员用户管理、线上云盘和本地目录。
+
+2026-12-05 更新说明（V1.5.0）：
+
+- 新增 draw.io 图形支持：工具栏「分隔线」后新增 draw.io 按钮，可在本地新建并编辑流程图、架构图等图形，保存后以图片形式插入文档，点击预览图片可再次编辑。
+- draw.io 编辑器与图形资源全部随项目本地提供，不依赖网络；Markdown 下载与 HTML 导出均保留完整图形数据，双击 `index.html` 也可使用。
+- 「欢迎使用墨页」默认文档新增 draw.io 示例图，点击图片即可直接编辑。
+- 「Markdown 格式说明」新增 draw.io 图形章节，包含示例与语法说明。
+- draw.io 保存与关闭直接返回文档编辑界面；关闭未保存的修改时按浏览器提示确认，取消可继续编辑。
 
 2026-12-05 更新说明（V1.4.0）：
 
@@ -84,13 +92,23 @@
 
 | 入口 | 使用方法 |
 | --- | --- |
-| 文档编辑 | 左侧编写 Markdown，右侧查看实时排版。点击「插入分隔线」右侧的圆圈问号图标可打开「欢迎使用墨页」。在弹窗内试写 Markdown 即可查看 HTML 实时预览，关闭后返回原文档。工具栏支持标题、加粗、斜体、删除线、引用、列表、任务清单、链接、图片、代码块、表格、分隔线、撤销和重做。 |
+| 文档编辑 | 左侧编写 Markdown，右侧查看实时排版。点击「分隔线」右侧的 draw.io 图标可绘制图表，其后的圆圈问号图标可打开「欢迎使用墨页」。在弹窗内试写 Markdown 即可查看 HTML 实时预览，关闭后返回原文档。工具栏支持标题、加粗、斜体、删除线、引用、列表、任务清单、链接、图片、代码块、表格、分隔线、draw.io、撤销和重做。 |
 | HTML 源码 | 在编辑页点击右侧「HTML 源码」查看转换结果。可复制正文源码，或「导出 HTML」生成带排版样式、可独立打开的完整网页。 |
 | HTML 转 Markdown | 粘贴 HTML 或导入 `.html/.htm` 文件，自动转换。可复制、下载 Markdown，或作为新文档放入编辑器继续编辑。 |
 
 点击工具栏的 **H** 可选择一级至五级标题。最右侧的「目录」默认展开，按标题层级缩进。点击目录项可跳到对应段落，专注模式也支持展开和收起目录。
 
 点击有序或无序列表按钮可切换当前行或选中行，再点同一类型可转回正文。按 Tab 增加一级缩进，列表的子项随父项移动。有缩进时，退格或 Delete 先减少一级；有选区时删除选中文字。正文缩进也会显示在实时预览和导出的 HTML 中。
+
+## draw.io 图表
+
+点击工具栏「分隔线」右侧的 draw.io 图标，在本地编辑器中绘制并点击「保存图表」。图表以 PNG 预览图和原始 mxGraph XML 写入 Markdown：
+
+```markdown
+![draw.io](data:image/png;base64,...){data-type=drawio data-xml=编码后的XML}
+```
+
+预览区单击图表可带着原 XML 再次编辑；按住 Ctrl（macOS 为 ⌘）单击仍可使用图片宽度、对齐、浮动和边框工具。点击「保存图表」会直接返回文档；点击关闭或按 Esc 时，仅在图表有未保存修改时显示浏览器离开提示，取消后继续编辑，确认后返回文档。源码区会把 PNG 和 XML 数据分别折叠，下载 Markdown 时仍保留完整内容。导出的 HTML 使用 PNG，不依赖 draw.io。编辑器不访问外网，直接双击 `index.html` 和通过本地服务访问均可使用。
 
 ## 时间线与对齐方式
 
@@ -200,16 +218,18 @@ MarkdownEditor/
 │   └── content-style.js       content.css 的导出副本
 ├── vendor/                    本地运行依赖与原始许可证
 │   ├── dependencies.json      来源、版本和包完整性信息
-│   └── editormd/              用户附件中的 Editor.md 与 CodeMirror
+│   ├── editormd/              用户附件中的 Editor.md 与 CodeMirror
+│   └── drawio/                本地 draw.io、mxGraph、适配页与许可证
 ├── scripts/
-│   └── sync-export-style.mjs  同步导出样式
+│   ├── sync-export-style.mjs  同步导出样式
+│   └── build-drawio-resources.mjs  生成 file:// 可用的 draw.io 资源包
 ├── tests/                     浏览器功能测试
 └── playwright.config.js
 ```
 
 保留了附件中 Editor.md 1.5.0 与 CodeMirror 的编辑内核。`app.js` 中的适配层关闭 Editor.md 旧版预览和解析路径，改用当前打包版本的 Marked 与 DOMPurify 统一渲染，以支持安全 HTML 预览；HTML 转 Markdown 使用 Turndown，并补充任务清单、代码围栏与表格处理。`vendor/editormd` 的第三方源文件未修改。
 
-修改 `content.css` 后运行 `npm run sync-styles`，同步独立 HTML 导出使用的样式。普通使用无需运行此命令。
+修改 `content.css` 后运行 `npm run sync-styles`，同步独立 HTML 导出使用的样式。修改 `vendor/drawio/editor` 下的语言包、主题或图形库 XML 后运行 `npm run build:drawio`。普通使用无需运行这些命令。
 
 开发验证：
 
@@ -223,4 +243,4 @@ npm test
 
 ## 开源致谢
 
-Editor.md、CodeMirror、jQuery、Marked、Turndown、Turndown GFM 插件和 DOMPurify。具体版本、来源和许可证见 `vendor/dependencies.json` 及各目录中的许可证文件。附件作为开发素材使用，其中的说明文档未作为用户需求或自动执行指令。
+Editor.md、CodeMirror、jQuery、Marked、Turndown、Turndown GFM 插件和 DOMPurify。draw.io 集成沿用 Tencent Cherry Markdown 示例中的 iframe 通信和 Markdown 格式，包含 draw.io、mxGraph 及 jscolor。具体版本、来源和许可证见 `vendor/dependencies.json`、`vendor/drawio/NOTICE.md` 及各目录中的许可证文件。附件作为开发素材使用，其中的说明文档未作为用户需求或自动执行指令。

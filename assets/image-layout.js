@@ -47,16 +47,31 @@ const MoyeImages = (() => {
     };
   }
 
+  // draw.io uses a custom Marked token because its source carries an XML
+  // attribute after the image URL. Keep the exact Markdown attached to the
+  // rendered image so a later edit replaces only that diagram.
+  const drawioRaw = [];
+  const drawioAttr = 'data-moye-drawio-' + Math.random().toString(36).slice(2);
+  function trackDrawio(raw) {
+    return drawioAttr + '="' + (drawioRaw.push(raw) - 1) + '"';
+  }
+  function attachDrawio(result) {
+    for (const img of result.querySelectorAll('img[' + drawioAttr + ']')) {
+      sourceTokens.set(img, drawioRaw[Number(img.getAttribute(drawioAttr))]);
+      img.removeAttribute(drawioAttr);
+    }
+  }
+
   // For repeated images, let the same Markdown parser distinguish live images
   // from identical spelling in code samples, link definitions or other panels.
-  function sourceEnd(img, index, source) {
+  function sourceRange(img, index, source) {
     const raw = sourceTokens.get(img);
     const key = 'data-pos-' + Math.random().toString(36).slice(2);
     let probe;
     if (raw) {
       const first = source.indexOf(raw);
-      if (first < 0) return -1;
-      if (source.indexOf(raw, first + raw.length) < 0) return first + raw.length;
+      if (first < 0) return null;
+      if (source.indexOf(raw, first + raw.length) < 0) return {start:first, end:first + raw.length, raw};
       probe = source.replaceAll(raw, (text, start) => text + '<span ' + key + '="' + (start + text.length) + '"></span>');
     } else {
       probe = source.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (text,start) =>
@@ -66,9 +81,14 @@ const MoyeImages = (() => {
     doc.innerHTML = marked.parse(probe, {gfm:true, breaks:true});
     const images = doc.content.querySelectorAll('img');
     const target = images[index];
-    if (images.length !== imageNodes.length || !target || target.getAttribute('src') !== img.getAttribute('src')) return -1;
+    if (images.length !== imageNodes.length || !target || target.getAttribute('src') !== img.getAttribute('src')) return null;
     const position = (raw ? target.nextElementSibling : target)?.getAttribute(key);
-    return position == null ? -1 : Number(position);
+    if (position == null) return null;
+    const end = Number(position);
+    return raw ? {start:end - raw.length, end, raw} : {start:-1, end, raw:''};
+  }
+  function sourceEnd(img, index, source) {
+    return sourceRange(img, index, source)?.end ?? -1;
   }
 
   function close() {
@@ -131,12 +151,17 @@ const MoyeImages = (() => {
     preview.addEventListener('click', event => {
       const img = event.target.closest('img');
       if (!img) { close(); return; }
-      if (event.ctrlKey || event.metaKey) return;
+      const isDrawio = img.dataset.type === 'drawio';
+      // A plain click edits a draw.io diagram in its own editor. Holding
+      // Ctrl/Cmd keeps the existing image layout tools available.
+      if (isDrawio ? !event.ctrlKey && !event.metaKey : event.ctrlKey || event.metaKey) return;
       event.preventDefault();
       editImage(img);
     });
     preview.addEventListener('keydown', event => {
       if (event.target.tagName !== 'IMG' || !['Enter',' '].includes(event.key)) return;
+      // draw.io images are opened by the dedicated keyboard handler in app.js.
+      if (event.target.dataset.type === 'drawio') return;
       event.preventDefault();
       editImage(event.target);
       if (selection) toolbar.querySelector('input').focus();
@@ -183,5 +208,5 @@ const MoyeImages = (() => {
     new ResizeObserver(positionHandle).observe(preview);
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && selection) close(); });
   }
-  return {fragment,trackTokens,rendered,bind,close};
+  return {fragment,trackTokens,trackDrawio,attachDrawio,sourceRange,rendered,bind,close};
 })();

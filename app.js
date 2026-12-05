@@ -42,6 +42,7 @@
     link: '<path d="m10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(2 1) scale(.9)"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',
     'table-align': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18M5.5 12h3M12.5 12h3M19.5 12h3"/>',
+    drawio: '<path d="M4 4h6l2 3h8v13H4z"/><path d="m9 16 3-5 3 5zm3-5v-2m-4 8h8"/>',
     table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
     minus: '<path d="M4 12h16"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
@@ -64,7 +65,24 @@
   const tabsTemplate = '::: tabs\n:: 标签一\n第一个 tab 的内容\n:: 标签二\n第二个 tab 的内容\n:::';
   const timelineTemplate = '::: timeline 项目进度\n:: [done] 项目启动\n已完成需求确认。\n:: [doing] 功能开发\n正在开发与测试。\n:: [todo] 项目上线\n准备发布与验收。\n:::';
   const accordionTemplate = '+++ 点击展开更多\n内容\n++- 默认展开\n内容\n++ 默认收起\n内容\n+++';
-  const welcome = '# 给想法，一个安静的地方。\n\n欢迎来到 **墨页**，你的本地 Markdown 工作空间。\n\n把注意力留给文字，编辑、预览与格式转换，\n都可以在这里轻松完成。\n\n> 不必等待灵感到来，先写下第一句话。\n\n## 从这里开始\n\n- **自由书写**：左侧编辑，右侧即时看到排版\n- **双向转换**：Markdown 与 HTML，随心切换\n- **安心保存**：浏览器自动存草稿，也可下载到本地\n\n## 让内容，井然有序\n\n用一点简单的语法，表达更清晰的想法。\n\n```javascript\nconst idea = "从一个小小的想法开始";\n\nfunction write(idea) {\n  return `让 ${idea} 成为可能。`;\n}\n```\n\n### 今天的小计划\n\n- [x] 找到一个喜欢的编辑器\n- [ ] 写下新的想法\n- [ ] 把文档分享给朋友\n\n## 一份简单的语法清单\n\n| 想要的格式 | 写法 |\n| --- | --- |\n| 加粗 | `**重点内容**` |\n| 引用 | `> 一段引文` |\n| 链接 | `[链接文字](网址)` |\n\n---\n\n所有编辑和转换均在本机完成。你也可以直接拖入 `.md` 或 `.html` 文件。\n' + '\n## 手风琴效果\n\n' + accordionTemplate + '\n';
+  // 本地生成的 draw.io 示例：可直接预览，点击图片可再次编辑。
+  const drawioExample = MoyeDrawio.markdown("<mxGraphModel dx=\"794\" dy=\"589\" grid=\"1\" gridSize=\"10\" guides=\"1\" tooltips=\"1\" connect=\"1\" arrows=\"1\" fold=\"1\" page=\"1\" pageScale=\"1\" pageWidth=\"850\" pageHeight=\"1100\"><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/><mxCell id=\"2\" value=\"想法\" style=\"rounded=1;whiteSpace=wrap;html=1;fillColor=#e1e9dd;strokeColor=#31634f;fontColor=#283b33;fontSize=14;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"40\" y=\"60\" width=\"120\" height=\"56\" as=\"geometry\"/></mxCell><mxCell id=\"3\" value=\"写作\" style=\"rounded=1;whiteSpace=wrap;html=1;fillColor=#e1e9dd;strokeColor=#31634f;fontColor=#283b33;fontSize=14;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"230\" y=\"60\" width=\"120\" height=\"56\" as=\"geometry\"/></mxCell><mxCell id=\"4\" value=\"文档\" style=\"rounded=1;whiteSpace=wrap;html=1;fillColor=#e1e9dd;strokeColor=#31634f;fontColor=#283b33;fontSize=14;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"420\" y=\"60\" width=\"120\" height=\"56\" as=\"geometry\"/></mxCell><mxCell id=\"5\" value=\"\" style=\"edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#31634f;fontColor=#283b33;endArrow=block;endFill=1;\" edge=\"1\" parent=\"1\" source=\"2\" target=\"3\"><mxGeometry relative=\"1\" as=\"geometry\"/></mxCell><mxCell id=\"6\" value=\"\" style=\"edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#31634f;fontColor=#283b33;endArrow=block;endFill=1;\" edge=\"1\" parent=\"1\" source=\"3\" target=\"4\"><mxGeometry relative=\"1\" as=\"geometry\"/></mxCell></root></mxGraphModel>", "data:image/png;base64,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", '想法 → 写作 → 文档');
+  const drawioGuide = [
+    '## draw.io 图形',
+    '点击工具栏「分隔线」后面的 draw.io 图标，即可新建流程图、架构图等图形。保存后以图片形式插入文档，点击预览中的图片可以继续编辑；图片数据与原始图形都随文档保存在本机。',
+    '',
+    '下面是一幅可以直接编辑的示例：',
+    '',
+    drawioExample,
+    '',
+    '**语法说明**',
+    '',
+    '- 使用 draw.io 工具栏按钮插入，无需手写语法',
+    '- Markdown 中保存为 `![draw.io](图片数据){data-type=drawio data-xml=...}`',
+    '- 编辑器中会折叠图片与 XML 数据，仅显示为「…」，不影响保存与导出',
+    '- 下载的 Markdown 与导出的 HTML 均保留完整图形数据'
+  ].join('\n');
+  const welcome = '# 给想法，一个安静的地方。\n\n欢迎来到 **墨页**，你的本地 Markdown 工作空间。\n\n把注意力留给文字，编辑、预览与格式转换，\n都可以在这里轻松完成。\n\n> 不必等待灵感到来，先写下第一句话。\n\n## 从这里开始\n\n- **自由书写**：左侧编辑，右侧即时看到排版\n- **双向转换**：Markdown 与 HTML，随心切换\n- **安心保存**：浏览器自动存草稿，也可下载到本地\n\n## 让内容，井然有序\n\n用一点简单的语法，表达更清晰的想法。\n\n```javascript\nconst idea = "从一个小小的想法开始";\n\nfunction write(idea) {\n  return `让 ${idea} 成为可能。`;\n}\n```\n\n### 今天的小计划\n\n- [x] 找到一个喜欢的编辑器\n- [ ] 写下新的想法\n- [ ] 把文档分享给朋友\n\n## 一份简单的语法清单\n\n| 想要的格式 | 写法 |\n| --- | --- |\n| 加粗 | `**重点内容**` |\n| 引用 | `> 一段引文` |\n| 链接 | `[链接文字](网址)` |\n\n---\n\n所有编辑和转换均在本机完成。你也可以直接拖入 `.md` 或 `.html` 文件。\n' + '\n## 手风琴效果\n\n' + accordionTemplate + '\n\n## draw.io 图形\n\n' + drawioExample + '\n\n点击预览中的图片，可以直接编辑这幅图。\n';
   const exampleHTML = '<article>\n  <h1>把想法写下来</h1>\n  <p>欢迎使用 <strong>墨页</strong>，让内容自由流动。</p>\n  <blockquote><p>好的文字，从记录开始。</p></blockquote>\n  <h2>今天的计划</h2>\n  <ul>\n    <li><input type="checkbox" checked> 记录灵感</li>\n    <li><input type="checkbox"> 完成第一篇文档</li>\n  </ul>\n  <table>\n    <thead><tr><th>格式</th><th>支持</th></tr></thead>\n    <tbody><tr><td>表格</td><td>是</td></tr></tbody>\n  </table>\n  <pre><code class="language-javascript">console.log("Hello, Markdown!");</code></pre>\n</article>';
   let state;
   let destination = null;
@@ -398,6 +416,8 @@
     const first = changes?.length === 1 ? changes[0].from.line : cm.firstLine();
     const last = changes?.length === 1 ? first + changes[0].text.length - 1 : cm.lastLine();
     const image = /!\[(?:\\.|[^\[\]\\])*\]\([ \t]*<?data:image\/[\w.+-]+;base64,([A-Za-z0-9+/]+=*)(?=>?[ \t]*(?:\)|["'(]))/gi;
+    // draw.io 图片整体折叠：图片数据、属性名与 XML 都收进一个占位符，只保留替代文字。
+    const diagram = /(!\[(?:\\.|[^\[\]\\])*\]\()[ \t]*<?data:image\/png;base64,[A-Za-z0-9+/]+=*>?[ \t]*(\)\{data-type=drawio data-xml=[^}\s]+\})/g;
     cm.operation(() => {
       const previous = cm.findMarks({line:first, ch:0}, {line:last, ch:cm.getLine(last).length},
         marker => marker.replacedWith?.classList.contains('image-data-fold'));
@@ -405,14 +425,26 @@
       for (let line = first; line <= last; line++) {
         const source = cm.getLine(line);
         if (!source.includes('![')) continue;
+        const folded = [];
+        const fold = (from, to, className, label) => {
+          const placeholder = document.createElement('span');
+          placeholder.className = className;
+          placeholder.textContent = '…';
+          placeholder.title = label;
+          placeholder.setAttribute('aria-label', label);
+          cm.markText({line, ch:from}, {line, ch:to}, {replacedWith:placeholder});
+          folded.push([from, to]);
+        };
+        for (const match of source.matchAll(diagram)) {
+          const start = match.index + match[1].length;
+          const end = match.index + match[0].length;
+          fold(start, end, 'image-data-fold drawio-data-fold', '已折叠的 draw.io 图表数据');
+        }
         for (const match of source.matchAll(image)) {
           const end = match.index + match[0].length;
-          const placeholder = document.createElement('span');
-          placeholder.className = 'image-data-fold';
-          placeholder.textContent = '…';
-          placeholder.title = '已折叠的图片数据';
-          placeholder.setAttribute('aria-label', placeholder.title);
-          cm.markText({line, ch:end - match[1].length}, {line, ch:end}, {replacedWith:placeholder});
+          const start = end - match[1].length;
+          if (folded.some(([from, to]) => start >= from && end <= to)) continue;
+          fold(start, end, 'image-data-fold', '已折叠的图片数据');
         }
       }
     });
@@ -590,7 +622,7 @@
       USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true,
       FORBID_TAGS: ['style', 'form', 'iframe', 'object', 'embed', 'audio', 'video', 'source', 'link', 'meta', 'button', 'textarea', 'select'],
       FORBID_ATTR: ['style', 'srcset', 'autofocus', 'contenteditable', 'name'],
-      ADD_ATTR: ['align', 'data-list-style'],
+      ADD_ATTR: ['align', 'data-list-style', 'data-type', 'data-xml'],
     });
     fragment.querySelectorAll('input').forEach((el) => {
       if (el.type !== 'checkbox') el.remove();
@@ -599,6 +631,11 @@
     fragment.querySelectorAll('img').forEach((img) => {
       const src = img.getAttribute('src') || '';
       if (/^data:/i.test(src) && !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) img.removeAttribute('src');
+      // Only a valid, encoded mxGraphModel may travel with a draw.io image.
+      if (img.dataset.type === 'drawio' && (img.dataset.xml === undefined || !MoyeDrawio.decodeXML(img.dataset.xml))) {
+        img.removeAttribute('data-type');
+        img.removeAttribute('data-xml');
+      }
     });
     fragment.querySelectorAll('a').forEach((a) => {
       const href = a.getAttribute('href') || '';
@@ -630,7 +667,9 @@
     fragment.querySelectorAll('img').forEach((img) => {
       if (preview.id === 'markdown-preview') {
         img.tabIndex = 0;
-        if (!img.title) img.title = '点击调整图片大小与排版';
+        const isDrawio = img.dataset.type === 'drawio';
+        img.classList.toggle('drawio-image', isDrawio);
+        img.title = isDrawio ? '点击编辑 draw.io 图表；按住 Ctrl / ⌘ 点击可调整图片排版' : (img.title || '点击调整图片大小与排版');
       }
       const src = img.getAttribute('src') || '';
       if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) return;
@@ -702,6 +741,19 @@
 
   let nestedListDepth = 0;
   marked.use({extensions: [{
+    name: 'moyeDrawio',
+    level: 'inline',
+    start(source) { return source.indexOf('!['); },
+    tokenizer(source) {
+      const match = /^!\[((?:\\.|[^\[\]\\])*)\]\([ \t]*<?(data:image\/png;base64,[A-Za-z0-9+/]+=*)>?[ \t]*\)\{data-type=drawio data-xml=([^}\s]+)\}/.exec(source);
+      if (!match || !MoyeDrawio.decodeXML(match[3])) return;
+      return {type:'moyeDrawio', raw:match[0], alt:match[1], href:match[2], xml:match[3]};
+    },
+    renderer(token) {
+      return '<img src="' + token.href + '" alt="' + escapeHTML(token.alt) + '" data-type="drawio" data-xml="' +
+        escapeHTML(token.xml) + '" ' + MoyeImages.trackDrawio(token.raw) + '>';
+    }
+  }, {
     name: 'moyeAccordion',
     level: 'block',
     start(source) {
@@ -935,6 +987,7 @@
     const attachImages = MoyeImages.trackTokens(renderer);
     const result = markdownFragment(marked.parser(tokens, {...options, renderer}));
     attachImages(result);
+    MoyeImages.attachDrawio(result);
     MoyeImages.rendered(markdown, result);
     return result;
   }
@@ -1050,10 +1103,58 @@
     if (!converter) setOutput('preview');
     refreshEditors();
   }
+  function insertDrawio() {
+    if (!activeDoc()) return;
+    const cm = editor.cm;
+    const from = cm.getCursor('from');
+    const to = cm.getCursor('to');
+    MoyeDrawio.open({
+      title:'新建 draw.io 图表',
+      onSubmit: ({xmlData, base64}) => {
+        if (!MoyeDrawio.hasContent(xmlData)) {
+          $('#drawio-status').textContent = '图表还是空的，请先添加图形或文字。';
+          return false;
+        }
+        const line = cm.getLine(to.line);
+        const before = from.ch > 0 ? '\n\n' : '';
+        const after = to.ch < line.length ? '\n\n' : '';
+        cm.replaceRange(before + MoyeDrawio.markdown(xmlData, base64) + after, from, to, 'drawio');
+        cm.focus();
+        return true;
+      }
+    });
+  }
+  function editDrawio(img) {
+    const images = Array.from($('#markdown-preview').querySelectorAll('img[data-type="drawio"]'));
+    const index = images.indexOf(img);
+    const source = editor.cm.getValue();
+    const range = index < 0 ? null : MoyeImages.sourceRange(img, index, source);
+    const xml = MoyeDrawio.decodeXML(img.dataset.xml);
+    if (!range || range.start < 0 || !xml) { toast('无法定位这张 draw.io 图表，请检查 Markdown 内容。', true); return; }
+    const alt = /^!\[((?:\\.|[^\[\]\\])*)\]/.exec(range.raw)?.[1] || 'draw.io';
+    MoyeDrawio.open({
+      xml,
+      title:'编辑 draw.io 图表',
+      onSubmit: ({xmlData, base64}) => {
+        if (!MoyeDrawio.hasContent(xmlData)) {
+          $('#drawio-status').textContent = '图表还是空的，请先添加图形或文字。';
+          return false;
+        }
+        if (editor.cm.getValue() !== source) {
+          $('#drawio-status').textContent = '文档已发生变化，图表未覆盖，请重新打开后再编辑。';
+          return false;
+        }
+        editor.cm.replaceRange(MoyeDrawio.markdown(xmlData, base64, alt), editor.cm.posFromIndex(range.start), editor.cm.posFromIndex(range.end), 'drawio');
+        editor.cm.focus();
+        return true;
+      }
+    });
+  }
   function format(type, level) {
     if (!activeDoc()) return;
     const cm = editor.cm;
     const selected = cm.getSelection();
+    if (type === 'drawio') { insertDrawio(); return; }
     cm.focus();
     if (type === 'undo' || type === 'redo') { cm[type](); return; }
     const wraps = { underline: ['<u>', '</u>', '下划线'], sup: ['^', '^', '上标'], sub: ['^^', '^^', '下标'], bold: ['**', '**', '重点内容'], italic: ['*', '*', '强调内容'], strike: ['~~', '~~', '删除内容'] };
@@ -1670,6 +1771,19 @@
   }
   function bindEvents() {
     MoyeImages.bind(editor.cm, () => { clearTimeout(renderTimer); renderMarkdown(); });
+    MoyeDrawio.bind();
+    $('#markdown-preview').addEventListener('click', (event) => {
+      const img = event.target.closest('img[data-type="drawio"]');
+      if (!img || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      editDrawio(img);
+    });
+    $('#markdown-preview').addEventListener('keydown', (event) => {
+      const img = event.target.closest('img[data-type="drawio"]');
+      if (!img || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      editDrawio(img);
+    });
     $$('.nav-item').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
     $('.sidebar .brand').addEventListener('click', (event) => { event.preventDefault(); setView('editor'); });
     ['#new-document', '#sidebar-new', '#empty-new-document'].forEach((selector) => $(selector).addEventListener('click', () => createDocument()));
@@ -1699,28 +1813,46 @@
           <section class="guide-pane" aria-labelledby="guide-preview-title"><h3 id="guide-preview-title">HTML 实时预览</h3>
             <article class="markdown-content format-guide-content" tabindex="0"></article></section>
         </div>`, () => {
-        const source = $('#guide-source');
         const preview = $('.format-guide-content');
-        const syncedPositions = new Map();
+        const source = CodeMirror.fromTextArea($('#guide-source'), { mode: 'gfm', lineWrapping: true, tabSize: 2, viewportMargin: 20 });
+        const sourceScroll = source.getScrollerElement();
+        let syncingTo = null;
         function syncPanes(from, to) {
           const range = from.scrollHeight - from.clientHeight;
           if (range <= 0) return;
           const fraction = Math.max(0, Math.min(1, from.scrollTop / range));
-          to.scrollTop = fraction * (to.scrollHeight - to.clientHeight);
-          syncedPositions.set(to, to.scrollTop);
+          const target = to === preview ? preview : sourceScroll;
+          const targetPosition = fraction * (target.scrollHeight - target.clientHeight);
+          syncingTo = {element:target, position:targetPosition, frames:2};
+          target.scrollTop = targetPosition;
         }
-        for (const [from, to] of [[source, preview], [preview, source]]) {
-          from.addEventListener('scroll', () => {
-            const expected = syncedPositions.get(from);
-            syncedPositions.delete(from);
-            if (from.scrollTop !== expected) syncPanes(from, to);
-          }, {passive: true});
+        function shouldIgnore(element) {
+          if (!syncingTo || syncingTo.element !== element) return false;
+          if (Math.abs(element.scrollTop - syncingTo.position) < 1) {
+            if (--syncingTo.frames <= 0) syncingTo = null;
+            return true;
+          }
+          syncingTo = null;
+          return false;
         }
+        source.on('scroll', () => {
+          if (shouldIgnore(sourceScroll)) return;
+          syncPanes(sourceScroll, preview);
+        });
+        preview.addEventListener('scroll', () => {
+          if (shouldIgnore(preview)) return;
+          syncPanes(preview, sourceScroll);
+        }, {passive:true});
         const render = () => {
-          displayPreview(preview, markdownFragment(marked.parse(source.value, {gfm: true, breaks: true})));
-          syncPanes(source, preview);
+          const previous = sourceScroll.scrollTop / Math.max(1, sourceScroll.scrollHeight - sourceScroll.clientHeight);
+          displayPreview(preview, markdownFragment(marked.parse(source.getValue(), {gfm: true, breaks: true})));
+          const position = previous * (preview.scrollHeight - preview.clientHeight);
+          syncingTo = {element:preview, position, frames:2};
+          preview.scrollTop = position;
         };
-        source.value = [
+        source.on('changes', foldImageData);
+        source.on('change', render);
+        source.setValue([
           welcome.trimEnd(),
           '## 字体样式',
           '上标用一对 `^`，下标用一对 `^^`。例如，`x^2^` 显示为 x^2^，`H^^2^^O` 显示为 H^^2^^O。',
@@ -1818,10 +1950,11 @@
           '---',
           '## 选项卡（Tabs）',
           '每一行 `:: 标签名` 开始一个选项卡。点击右侧的「标签二」可以查看第二页。',
-          tabsTemplate
-        ].join('\n\n') + '\n';
-        source.addEventListener('input', render);
-        render();
+          tabsTemplate,
+          '---',
+          drawioGuide
+        ].join('\n\n') + '\n');
+        requestAnimationFrame(() => source.refresh());
       });
     });
     $('#converter-open').addEventListener('click', () => chooseFile('.html,.htm,text/html'));

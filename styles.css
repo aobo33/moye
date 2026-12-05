@@ -209,3 +209,21 @@ body.dark{--bg:#1b221f;--surface:#222c26;--side:#1f2922;--line:#354236;--text:#d
 .folder-unreadable .folder-open>.icon:nth-child(2),.folder-unreadable .folder-empty-note{color:var(--folder-warning,#aa5927)}
 .dark .folder-unreadable{--folder-warning:#efaa79}
 .folder-storage .folder-device-note{margin:7px 0 10px;color:var(--muted)}
+
+/* Local draw.io editor */
+#drawio-dialog{width:min(96vw,1600px);max-width:none;height:min(92dvh,1000px);max-height:none;padding:0;overflow:hidden}
+#drawio-dialog[open]{display:flex;flex-direction:column}
+.drawio-heading{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px 12px 20px;border-bottom:1px solid var(--line);background:var(--soft)}
+.drawio-heading>div:first-child{min-width:0}
+.drawio-heading h2{margin:0;font-size:16px}
+#drawio-status{display:block;margin-top:2px;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drawio-actions{display:flex;align-items:center;gap:8px;flex:none}
+#drawio-frame{flex:1;min-height:0;width:100%;border:0;background:#fff}
+.markdown-content img.drawio-image{cursor:pointer;outline:2px solid transparent;outline-offset:3px;transition:outline-color .15s}
+.markdown-content img.drawio-image:hover,.markdown-content img.drawio-image:focus-visible{outline-color:var(--content-green)}
+@media(max-width:680px){
+  #drawio-dialog{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;border-radius:0}
+  .drawio-heading{padding:9px 10px 9px 12px}
+  .drawio-heading h2{font-size:14px}
+  .drawio-actions .button{padding-inline:12px}
+}

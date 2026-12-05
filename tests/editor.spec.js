@@ -413,22 +413,34 @@ test('mobile layout fits the viewport and both workflows remain usable', async (
 test('format guide previews edits separately and adapts to narrow screens', async ({page}) => {
   await open(page);
   await setMarkdown(page, '# 正在编辑的文档');
-  const guide = page.locator('[data-format="hr"] + #format-guide');
+  const guide = page.locator('[data-format="drawio"] + #format-guide');
   for (const width of [1440, 390]) {
     await page.setViewportSize({width, height:850});
     const caret = await page.locator('.menu-caret .icon').boundingBox();
     const name = await page.locator('#user-name').boundingBox();
     expect(Math.abs(caret.y + caret.height / 2 - name.y - name.height / 2)).toBeLessThan(1);
     await guide.click();
-    const source = page.locator('#guide-source');
+    const source = page.locator('.guide-pane .CodeMirror');
+    const sourceScroll = page.locator('.guide-pane .CodeMirror-scroll');
     const preview = page.locator('.format-guide-content');
-    expect(await source.inputValue()).toContain('欢迎来到 **墨页**');
+    const sourceValue = () => source.evaluate((el) => el.CodeMirror.getValue());
+    expect(await sourceValue()).toContain('欢迎来到 **墨页**');
+    await expect.poll(() => source.evaluate((el) => el.CodeMirror.getAllMarks().filter((mark) => mark.replacedWith?.classList.contains('image-data-fold')).length)).toBe(2);
+    await source.evaluate((el) => { const cm = el.CodeMirror; cm.scrollIntoView({line: cm.getValue().split('\n').findIndex((line) => line.includes('data:image/png')), ch: 0}, 40); });
+    await expect(source.locator('.image-data-fold').first()).toBeVisible();
+    expect(await source.locator('.CodeMirror-code').innerText()).not.toContain('data:image/png');
     await expect(preview.locator('table')).toBeVisible();
     for (const mode of ['left','center','right','justify']) {
       await expect(preview.locator('.moye-align-' + mode)).toHaveCSS('text-align',mode);
     }
     await expect(preview.locator('.timeline-title')).toHaveText(['项目启动','功能开发','项目上线']);
     await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('第一个 tab 的内容');
+    expect(await sourceValue()).toContain('## draw.io 图形');
+    const diagrams = preview.locator('img[data-type="drawio"]');
+    await expect(diagrams).toHaveCount(2);
+    for (const xml of await diagrams.evaluateAll((nodes) => nodes.map((node) => node.dataset.xml))) {
+      expect(decodeURIComponent(xml)).toContain('<mxGraphModel');
+    }
     await preview.getByText('标签二', {exact:true}).click();
     await expect(preview.locator('.moye-tab-panel:visible')).toHaveText('第二个 tab 的内容');
     const left = await source.boundingBox();
@@ -440,12 +452,22 @@ test('format guide previews edits separately and adapts to narrow screens', asyn
       expect(right.y).toBeGreaterThan(left.y + left.height);
       expect(right.x + right.width).toBeLessThanOrEqual(width);
     }
-    await source.fill(Array.from({length:80}, (_, index) => '## 示例 ' + index + '\n\n段落内容').join('\n\n'));
-    for (const [from, to, fraction] of [[source, preview, 0.45], [preview, source, 1], [source, preview, 1/3], [preview, source, 0], [source, preview, 1]]) {
-      await from.evaluate((pane, value) => { pane.scrollTop = (pane.scrollHeight - pane.clientHeight) * value; }, fraction);
-      await expect.poll(() => to.evaluate(pane => pane.scrollTop / (pane.scrollHeight - pane.clientHeight))).toBeCloseTo(fraction, 2);
+    await source.evaluate((el) => el.CodeMirror.setValue(Array.from({length:80}, (_, index) => '## 示例 ' + index + '\n\n段落内容').join('\n\n')));
+    await expect(preview.locator('h2')).toHaveCount(80);
+    const scrollSource = async (fraction) => {
+      await source.evaluate((el, value) => {
+        const cm = el.CodeMirror;
+        const scroller = cm.getScrollerElement();
+        cm.scrollTo(null, (scroller.scrollHeight - scroller.clientHeight) * value);
+      }, fraction);
+    };
+    const scrollPreview = (fraction) => preview.evaluate((pane, value) => { pane.scrollTop = (pane.scrollHeight - pane.clientHeight) * value; }, fraction);
+    const position = (locator) => locator.evaluate(pane => pane.scrollTop / (pane.scrollHeight - pane.clientHeight));
+    for (const [scroll, target, fraction] of [[scrollSource, preview, 0.45], [scrollPreview, sourceScroll, 1], [scrollSource, preview, 1/3], [scrollPreview, sourceScroll, 0], [scrollSource, preview, 1]]) {
+      await scroll(fraction);
+      await expect.poll(() => position(target)).toBeCloseTo(fraction, 2);
     }
-    await source.fill('## 修改示例\n\n**粗体**');
+    await source.evaluate((el) => el.CodeMirror.setValue('## 修改示例\n\n**粗体**'));
     await expect(preview.locator('h2')).toHaveText('修改示例');
     await expect(preview.locator('strong')).toHaveText('粗体');
     await page.locator('#close-dialog').click();
@@ -970,4 +992,128 @@ test('detached list items and paragraph indent survive Markdown and HTML export;
   await page.setContent(html.text);
   await expect(page.locator('main ol li')).toHaveCSS('list-style-type','lower-roman');
   expect(await page.locator('main p[data-moye-indent]').evaluate(node => node.style.marginInlineStart)).toBe('2em');
+});
+
+
+test('new user welcome document includes an editable draw.io example', async ({page}) => {
+  await open(page);
+  const diagram = page.locator('#markdown-preview img[data-type="drawio"]');
+  await expect(diagram).toHaveCount(1);
+  const xml = decodeURIComponent(await diagram.getAttribute('data-xml'));
+  expect(xml).toContain('想法');
+  expect(xml).toContain('写作');
+  expect(xml).toContain('文档');
+  const source = await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
+  expect(source).toContain('## draw.io 图形');
+  await diagram.click();
+  await expect(page.locator('#drawio-title')).toHaveText('编辑 draw.io 图表');
+  await expect(page.locator('#drawio-status')).toContainText('编辑完成后', {timeout: 30000});
+  const labels = await page.frameLocator('#drawio-frame').locator('body').evaluate(() => window.editorUIInstance.editor.graph.getModel()
+    .getDescendants(window.editorUIInstance.editor.graph.getDefaultParent()).map((cell) => cell.value || null));
+  expect(labels).toEqual([null, '想法', '写作', '文档', null, null]);
+  await page.locator('#drawio-close').click();
+  await expect(page.locator('#drawio-dialog')).toBeHidden();
+});
+
+test('draw.io button follows the divider, inserts a local diagram and reopens it from preview', async ({page}) => {
+  await open(page);
+  await setMarkdown(page, '');
+  await expect(page.locator('[data-format="hr"] + [data-format="drawio"] + #format-guide')).toHaveCount(1);
+  await expect(page.locator('[data-format="drawio"]')).toHaveAttribute('title', 'draw.io');
+  await page.locator('[data-format="drawio"]').click();
+  await expect(page.locator('#drawio-dialog')).toBeVisible();
+  await expect(page.locator('#drawio-status')).toContainText('编辑完成后', {timeout: 30000});
+  const frame = page.frameLocator('#drawio-frame');
+  await frame.locator('body').evaluate(() => {
+    const graph = window.editorUIInstance.editor.graph;
+    graph.insertVertex(graph.getDefaultParent(), null, '墨页', 40, 40, 120, 60);
+  });
+  await expect.poll(() => frame.locator('body').evaluate(() => window.editorUIInstance.editor.modified)).toBe(true);
+  expect(await frame.locator('body').evaluate(() => window.onbeforeunload())).toBe('所有修改均将会丢失！');
+  await expect(page.locator('#drawio-save')).toBeEnabled();
+  await page.locator('#drawio-save').click();
+  await expect(page.locator('#drawio-dialog')).toBeHidden();
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  const first = await cm.evaluate((el) => el.CodeMirror.getValue());
+  expect(first).toMatch(/^!\[draw\.io\]\(data:image\/png;base64,[A-Za-z0-9+/]+=*\)\{data-type=drawio data-xml=%3CmxGraphModel/);
+  await expect(cm.locator('.image-data-fold')).toHaveCount(1);
+  await expect(cm.locator('.drawio-data-fold')).toHaveCount(1);
+  expect(await cm.locator('.CodeMirror-code').innerText()).toContain('![draw.io](…');
+  expect(await cm.locator('.CodeMirror-code').innerText()).not.toContain('data-xml');
+  expect(await cm.locator('.CodeMirror-code').innerText()).not.toContain('data:image/png');
+  const diagram = page.locator('#markdown-preview img[data-type="drawio"]');
+  await expect(diagram).toHaveCount(1);
+  expect(decodeURIComponent(await diagram.getAttribute('data-xml'))).toContain('墨页');
+  await diagram.click();
+  await expect(page.locator('#drawio-title')).toHaveText('编辑 draw.io 图表');
+  await expect(page.locator('#drawio-status')).toContainText('编辑完成后', {timeout: 30000});
+  expect(await frame.locator('body').evaluate(() => window.editorUIInstance.editor.graph.getModel()
+    .getDescendants(window.editorUIInstance.editor.graph.getDefaultParent()).map((cell) => cell.value || null))).toEqual([null, '墨页']);
+  await frame.locator('body').evaluate(() => {
+    const graph = window.editorUIInstance.editor.graph;
+    graph.insertVertex(graph.getDefaultParent(), null, '二次编辑', 220, 40, 120, 60);
+  });
+  await expect.poll(() => frame.locator('body').evaluate(() => window.editorUIInstance.editor.modified)).toBe(true);
+  expect(await frame.locator('body').evaluate(() => window.onbeforeunload())).toBe('所有修改均将会丢失！');
+  await page.locator('#drawio-save').click();
+  await expect(page.locator('#drawio-dialog')).toBeHidden();
+  const updated = await cm.evaluate((el) => el.CodeMirror.getValue());
+  expect(updated.match(/data-type=drawio/g)).toHaveLength(1);
+  expect(updated.split('\n')).toHaveLength(1);
+  expect(decodeURIComponent(updated.match(/data-xml=([^}]+)/)[1])).toContain('二次编辑');
+  expect((await downloadedText(page, () => page.locator('#save-markdown').click())).text).toBe(updated);
+  expect((await downloadedText(page, () => page.locator('#export-html').click())).text).toContain('data-type="drawio"');
+});
+
+test('draw.io ignores foreign messages, rejects invalid data and keeps code samples literal', async ({page}) => {
+  await open(page);
+  const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="安全" vertex="1" parent="1"><mxGeometry x="1" y="2" width="30" height="40" as="geometry"/></mxCell></root></mxGraphModel>';
+  const encoded = encodeURIComponent(xml);
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  await setMarkdown(page, '`![示例](' + png + '){data-type=drawio data-xml=' + encoded + '}`\n\n![示例](' + png + '){data-type=drawio data-xml=' + encoded + '}');
+  await expect(page.locator('#markdown-preview img[data-type="drawio"]')).toHaveCount(1);
+  await expect(page.locator('#markdown-preview code').filter({hasText:'data-type=drawio'})).toHaveCount(1);
+  await page.locator('#markdown-preview img[data-type="drawio"]').click();
+  await expect(page.locator('#drawio-status')).toContainText('编辑完成后', {timeout: 30000});
+  await page.evaluate(() => window.postMessage({eventName:'getData:success', session:'foreign', value:{xmlData:'<mxGraphModel/>', base64:'data:image/png;base64,AAAA'}}, '*'));
+  await expect(page.locator('#drawio-dialog')).toBeVisible();
+  expect(await page.frameLocator('#drawio-frame').locator('body').evaluate(() => window.onbeforeunload())).toBeUndefined();
+  await page.locator('#drawio-close').click();
+  await expect(page.locator('#drawio-dialog')).toBeHidden();
+  await page.locator('[data-format="drawio"]').click();
+  await expect(page.locator('#drawio-status')).toContainText('编辑完成后', {timeout: 30000});
+  await page.locator('#drawio-save').click();
+  await expect(page.locator('#drawio-status')).toContainText('图表还是空的');
+  await expect(page.locator('#drawio-dialog')).toBeVisible();
+  await expect(page.locator('#drawio-save')).toBeEnabled();
+  await page.locator('#drawio-close').click();
+  await expect(page.locator('#drawio-dialog')).toBeHidden();
+  await setMarkdown(page, '<img src="' + png + '" data-type="drawio" data-xml="%3Csvg%20onload%3Dalert(1)%3E">');
+  await expect(page.locator('#markdown-preview img[data-type="drawio"]')).toHaveCount(0);
+  expect(await page.locator('#markdown-preview').innerHTML()).not.toContain('onload');
+});
+
+test('draw.io unsaved close prompts, cancel keeps the editor and leave returns to the document', async ({ page }) => {
+  await page.goto(appURL);
+  await page.locator('#guest-login').click();
+  await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.setValue(''));
+  await page.locator('[data-format="drawio"]').click();
+  await expect(page.locator('#drawio-status')).toContainText('编辑完成后', { timeout: 30000 });
+  const frame = page.frameLocator('#drawio-frame');
+  await frame.locator('body').evaluate(() => window.editorUIInstance.editor.graph.insertVertex(window.editorUIInstance.editor.graph.getDefaultParent(), null, '未保存', 40, 40, 120, 60));
+  const dialogs = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push({ type: dialog.type(), message: dialog.message() });
+    if (dialogs.length === 1) await dialog.dismiss(); else await dialog.accept();
+  });
+  await page.locator('#drawio-close').click();
+  await expect.poll(() => dialogs.length).toBe(1);
+  expect(dialogs[0]).toEqual({ type: 'beforeunload', message: '' });
+  await expect(page.locator('#drawio-dialog')).toBeVisible();
+  await expect(page.locator('#drawio-status')).toContainText('已取消关闭');
+  await expect(frame.locator('body')).toBeVisible();
+  await page.locator('#drawio-close').click();
+  await expect.poll(() => dialogs.length).toBe(2);
+  await expect(page.locator('#drawio-dialog')).toBeHidden();
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue())).toBe('');
 });

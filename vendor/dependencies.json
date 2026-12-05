@@ -50,5 +50,34 @@
       "type": "git"
     },
     "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w=="
+  },
+  "cherry-markdown-drawio-adapter": {
+    "version": "draw.io editor bundled by Cherry Markdown examples",
+    "source": "https://github.com/Tencent/cherry-markdown",
+    "commit": "07f98b56755c693303a5fe6e27f10fc48a48e834",
+    "path": "vendor/drawio/editor",
+    "license": "Apache-2.0",
+    "note": "The draw.io editor assets and iframe protocol were copied from examples/assets/drawio_lib and examples/drawio_demo.html; vendor/drawio/drawio-*.js adapts local paths and file:// loading."
+  },
+  "drawio": {
+    "version": "editor assets bundled with Cherry Markdown 07f98b5",
+    "source": "https://github.com/jgraph/drawio",
+    "path": "vendor/drawio/editor",
+    "license": "Apache-2.0",
+    "licenseFile": "vendor/drawio/drawio-LICENSE"
+  },
+  "mxgraph": {
+    "version": "21.4.1",
+    "source": "https://github.com/jgraph/mxgraph",
+    "path": "vendor/drawio/mxgraph/mxClient.js",
+    "license": "Apache-2.0",
+    "licenseFile": "vendor/drawio/mxgraph-LICENSE"
+  },
+  "jscolor": {
+    "version": "1.3.13",
+    "source": "http://jscolor.com",
+    "path": "vendor/drawio/editor/jscolor/jscolor.js",
+    "license": "LGPL-3.0",
+    "licenseFile": "vendor/drawio/jscolor-LGPL-3.0"
   }
 }
