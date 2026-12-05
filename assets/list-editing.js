@@ -6,6 +6,7 @@ const MoyeListEditing = (() => {
   const leading = line => /^[ \t\u3000]*/.exec(line)[0];
   const width = prefix => prefix.replace(/[\t\u3000]/g, '  ').length;
   const gap = prefix => prefix.split(paragraphStep).length - 1;
+  const taskPrefix = body => /^\[[ xX]\](?:[ \t]+|$)/.exec(body)?.[0] || '';
 
   // Track actual parents, so a legacy four-space child and a two-space child
   // both move one level. Full-width spaces record levels with no parent item.
@@ -205,13 +206,17 @@ const MoyeListEditing = (() => {
     return edits.size > 0;
   }
 
-  function deleteKey(cm) {
+  function deleteKey(cm, direction) {
     if (cm.getOption('readOnly') || cm.somethingSelected() || cm.listSelections().length !== 1) return CodeMirror.Pass;
     const cursor = cm.getCursor();
     if (!leading(cm.getLine(cursor.line))) return CodeMirror.Pass;
     const row = scan(linesThrough(cm, cursor.line)).at(-1);
-    if (!row.code && apply(cm, 'outdent')) return;
-    return CodeMirror.Pass;
+    if (row.code || (!row.item && row.parent)) return CodeMirror.Pass;
+    if (row.item) {
+      const bodyStart = row.item.length + taskPrefix(row.body).length;
+      if (direction !== 'backward' || row.depth === 0 || cursor.ch !== bodyStart) return CodeMirror.Pass;
+    }
+    if (!apply(cm, 'outdent')) return CodeMirror.Pass;
   }
 
   function tab(cm) {
@@ -221,5 +226,5 @@ const MoyeListEditing = (() => {
     }
     return apply(cm, 'indent');
   }
-  return {apply, itemAt, deleteKey, tab, numberFollowingSiblings};
+  return {apply, itemAt, deleteKey, tab, numberFollowingSiblings, taskPrefix};
 })();

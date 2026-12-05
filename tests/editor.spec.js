@@ -994,6 +994,103 @@ test('detached list items and paragraph indent survive Markdown and HTML export;
   expect(await page.locator('main p[data-moye-indent]').evaluate(node => node.style.marginInlineStart)).toBe('2em');
 });
 
+test('list deletion outside the outdent shortcut uses ordinary character deletion', async ({page}) => {
+  await open(page);
+  for (const [parent, prefix, following] of [['1. 上项', '  a. ', '2. 下项'], ['- 上项', '  + ', '- 下项']]) {
+    const source = [parent, prefix + '甲乙丙', following].join('\n');
+    const cases = [
+      ['Backspace', prefix.length + 1, [parent, prefix + '乙丙', following]],
+      ['Backspace', prefix.length + 3, [parent, prefix + '甲乙', following]],
+      ['Backspace', 0, [parent + prefix + '甲乙丙', following]],
+      ['Backspace', prefix.length - 1, [parent, prefix.slice(0,-2) + ' 甲乙丙', following]],
+      ['Delete', prefix.length, [parent, prefix + '乙丙', following]],
+      ['Delete', prefix.length + 1, [parent, prefix + '甲丙', following]],
+      ['Delete', prefix.length + 3, [parent, prefix + '甲乙丙' + following]]
+    ];
+    for (const [key, column, expected] of cases) {
+      await setMarkdown(page, source);
+      await selectMarkdown(page, 1, column);
+      await page.keyboard.press(key);
+      expect(await markdownValue(page), prefix + key + ' at column ' + column).toBe(expected.join('\n'));
+    }
+  }
+  await setMarkdown(page, '1. 一级列表');
+  await selectMarkdown(page, 0, 3);
+  await page.keyboard.press('Backspace');
+  expect(await markdownValue(page)).toBe('1.一级列表');
+
+  await setMarkdown(page, '1. 第一行\n   续写正文\n2. 下项');
+  await selectMarkdown(page, 1, 5);
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Delete');
+  expect(await markdownValue(page)).toBe('1. 第一行\n   续文\n2. 下项');
+});
+
+test('Backspace at the list body start outdents a subtree and keeps the caret with the text', async ({page}) => {
+  await open(page);
+  const ordered = '1. 父项\n  a. 子项\n    i. 孙项\n2. 后项';
+  await setMarkdown(page, ordered);
+  await selectMarkdown(page, 1, 5);
+  await page.keyboard.press('Backspace');
+  expect(await markdownValue(page)).toBe('1. 父项\n2. 子项\n  a. 孙项\n3. 后项');
+  const editor = page.locator('#markdown-editor .CodeMirror');
+  expect(await editor.evaluate(el => el.CodeMirror.getCursor())).toMatchObject({line:1, ch:3});
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  expect(await markdownValue(page)).toBe(ordered);
+
+  const unordered = '- 父项\n  + [x] 子项\n    * 孙项';
+  await setMarkdown(page, unordered);
+  await selectMarkdown(page, 1, 4);
+  await page.keyboard.press('Backspace');
+  expect(await markdownValue(page)).toBe('- 父项\n  +[x] 子项\n    * 孙项');
+  await setMarkdown(page, unordered);
+  await selectMarkdown(page, 1, 8);
+  await page.keyboard.press('Backspace');
+  expect(await markdownValue(page)).toBe('- 父项\n- [x] 子项\n  + 孙项');
+  expect(await editor.evaluate(el => el.CodeMirror.getCursor())).toMatchObject({line:1, ch:6});
+
+  await setMarkdown(page, '- 父项\n  + ');
+  await selectMarkdown(page, 1, 4);
+  await page.keyboard.press('Backspace');
+  expect(await markdownValue(page)).toBe('- 父项\n- ');
+});
+
+test('list deletion honors selections, multiple cursors, word keys and composition', async ({page}) => {
+  await open(page);
+  const source = '- 父项\n  + 甲乙丙\n  + 丁戊己';
+  for (const key of ['Backspace', 'Delete']) {
+    await setMarkdown(page, source);
+    await selectMarkdown(page, 1, 4, 1, 6);
+    await page.keyboard.press(key);
+    expect(await markdownValue(page)).toBe('- 父项\n  + 丙\n  + 丁戊己');
+  }
+
+  await setMarkdown(page, source);
+  const editor = page.locator('#markdown-editor .CodeMirror');
+  await editor.evaluate(el => {
+    const cm = el.CodeMirror;
+    const cursors = [{line:1,ch:4}, {line:2,ch:5}];
+    cm.setSelections(cursors.map(cursor => ({anchor:cursor, head:cursor})));
+    cm.focus();
+  });
+  await page.keyboard.press('Backspace');
+  expect(await markdownValue(page)).toBe('- 父项\n  +甲乙丙\n  + 戊己');
+
+  await setMarkdown(page, '- 父项\n  + keep remove');
+  await selectMarkdown(page, 1, 15);
+  const wordModifier = process.platform === 'darwin' ? 'Alt' : 'Control';
+  await page.keyboard.press(wordModifier + '+Backspace');
+  expect(await markdownValue(page)).toBe('- 父项\n  + keep ');
+
+  await setMarkdown(page, source);
+  await selectMarkdown(page, 1, 4);
+  const accepted = await editor.evaluate(el => el.CodeMirror.getInputField().dispatchEvent(new KeyboardEvent('keydown', {
+    key:'Backspace', keyCode:8, bubbles:true, cancelable:true, isComposing:true
+  })));
+  expect(accepted).toBe(true);
+  expect(await markdownValue(page)).toBe(source);
+});
+
 
 test('new user default directory includes a guide document matching the format guide', async ({page}) => {
   await open(page);

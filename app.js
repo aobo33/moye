@@ -476,10 +476,15 @@
       'Cmd-S': saveMarkdown, 'Ctrl-S': saveMarkdown,
       Enter: continueList,
       Tab: cm => MoyeListEditing.tab(cm),
-      Backspace: cm => MoyeListEditing.deleteKey(cm),
-      Delete: cm => MoyeListEditing.deleteKey(cm)
+      Backspace: cm => MoyeListEditing.deleteKey(cm, 'backward'),
+      Delete: cm => MoyeListEditing.deleteKey(cm, 'forward')
     };
     editor.cm.setOption('extraKeys', keys);
+    editor.cm.on('keydown', (_, event) => {
+      if ((event.key === 'Backspace' || event.key === 'Delete') && (event.isComposing || event.keyCode === 229)) {
+        event.codemirrorIgnore = true;
+      }
+    });
     bindContextToolbar(editor.cm);
     sourceEditor = CodeMirror.fromTextArea($('#html-output textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, readOnly: true, viewportMargin: 20 });
     sourceEditor.getInputField().setAttribute('aria-label', 'HTML 转换结果');
@@ -505,8 +510,8 @@
     const item = MoyeListEditing.itemAt(cm, cursor.line);
     if (!item || cursor.ch < item.length) return cm.execCommand('newlineAndIndent');
     const body = line.slice(item.length);
-    const task = /^\[[ xX]\](?:[ \t]+|$)/.exec(body);
-    if (!(task ? body.slice(task[0].length) : body).trim()) {
+    const task = MoyeListEditing.taskPrefix(body);
+    if (!body.slice(task.length).trim()) {
       cm.replaceRange('', {line:cursor.line, ch:0}, {line:cursor.line, ch:line.length}, '+input');
       return;
     }
