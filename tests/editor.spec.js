@@ -311,7 +311,7 @@ test('HTML import opens converter and creates a separate Markdown document', asy
   expect(await converted(page)).toContain('# 网页正文');
   await page.locator('#use-converted').click();
   await expect(page.locator('#document-title')).toHaveValue('网页');
-  await expect(page.locator('#document-list .document-row')).toHaveCount(2);
+  await expect(page.locator('#document-list .document-row')).toHaveCount(3);
   await page.locator('#document-list .document-open').filter({ hasText: '欢迎使用墨页' }).click();
   await expect(page.locator('#markdown-preview h1')).toHaveText('给想法，一个安静的地方。');
 });
@@ -330,10 +330,10 @@ test('draft, rename and theme survive reload, and delete requires confirmation',
   await expect(page.locator('body')).toHaveClass(/dark/);
   await page.getByRole('button', { name: '删除文档：我的笔记', exact: true }).click();
   await page.locator('#cancel-delete').click();
-  await expect(page.locator('#document-list .document-row')).toHaveCount(2);
+  await expect(page.locator('#document-list .document-row')).toHaveCount(3);
   await page.getByRole('button', { name: '删除文档：我的笔记', exact: true }).click();
   await page.locator('#confirm-delete').click();
-  await expect(page.locator('#document-list .document-row')).toHaveCount(1);
+  await expect(page.locator('#document-list .document-row')).toHaveCount(2);
 });
 
 test('storage failure is visible and Markdown can still be downloaded', async ({ page }) => {
@@ -994,6 +994,21 @@ test('detached list items and paragraph indent survive Markdown and HTML export;
   expect(await page.locator('main p[data-moye-indent]').evaluate(node => node.style.marginInlineStart)).toBe('2em');
 });
 
+
+test('new user default directory includes a guide document matching the format guide', async ({page}) => {
+  await open(page);
+  const rows = page.locator('#document-list .document-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({hasText:'欢迎使用墨页'})).toHaveCount(1);
+  await page.locator('#document-list .document-open').filter({hasText:'欢迎来到墨页'}).click();
+  await expect(page.locator('#document-title')).toHaveValue('欢迎来到墨页');
+  await expect(page.locator('#markdown-preview h2').first()).toHaveText('从这里开始');
+  const documentSource = await page.locator('#markdown-editor .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
+  await page.locator('#format-guide').click();
+  const guideSource = await page.locator('.guide-pane .CodeMirror').evaluate((el) => el.CodeMirror.getValue());
+  expect(documentSource).toBe(guideSource);
+  await page.locator('#close-dialog').click();
+});
 
 test('new user welcome document includes an editable draw.io example', async ({page}) => {
   await open(page);

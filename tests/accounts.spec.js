@@ -95,7 +95,12 @@ test('named guest keeps its storage location and cannot change or recover its pa
   await expect(page.locator('#folder-form input[type=radio]')).toHaveCount(0);
   await page.locator('#cancel-folder').click();
 
-  // Simulate the local directory saved by this account before the restriction.
+  // Simulate a legacy account whose entire library was stored locally.
+  const {revision} = await (await page.request.get(url + 'api/workspace', {headers})).json();
+  const cleared = await page.request.put(url + 'api/workspace', {headers, data:{
+    revision, workspace:{version:1, folders:[], documents:[]}
+  }});
+  expect(cleared.ok()).toBe(true);
   await page.evaluate(async id => {
     const handle = await (await navigator.storage.getDirectory()).getDirectoryHandle('已有目录', {create:true});
     await MoyeDirectory.preference(id, {handle});
@@ -119,10 +124,13 @@ test('administrator manages profiles, avatars, login credentials and deletion',a
   await page.locator('#user-form button[type=submit], #user-form .dialog-buttons button').click();
   const row=page.locator('tr').filter({hasText:'测试用户'});
   await expect(row).toContainText('reader@example.com');
+  expect(await readFile(path.join(root,'doc','reader','欢迎来到墨页.md'),'utf8')).toContain('## draw.io 图形');
   const ctx=await browser.newContext();
   const other=await ctx.newPage();
   try {
     await login(other,'reader','test-password');
+    await expect(other.locator('#document-title')).toHaveValue('欢迎来到墨页');
+    await expect(other.locator('#document-folder')).toHaveText('默认目录');
     await expect(other.locator('#admin-entry')).toBeHidden();
     await menu(other,'#user-info'); await expect(other.getByLabel('手机号码')).toHaveValue('13800000000');
     await expect(other.locator('.profile-avatar')).toHaveAttribute('src','assets/avatars/34.png');
@@ -155,7 +163,7 @@ test('cloud Markdown files survive re-login, are private and reject stale update
   try {
     const p=await other.newPage();
     await login(p,'separate_user','test-password');
-    await expect(p.locator('.document-row')).toHaveCount(0);
+    await expect(p.locator('.document-name')).toHaveText(['欢迎来到墨页']);
     await menu(p,'#user-exit'); await expect(p.locator('#login-account')).toBeVisible();
     await login(p,'cloud_user','test-password');
     await expect(p.locator('#markdown-preview h1')).toHaveText('我的云盘');
@@ -186,21 +194,22 @@ test('local directory reads and writes files, remembers handle and keeps cloud s
     expect(result.ok()).toBe(true);
     return (await result.json()).workspace?.documents || [];
   };
-  expect(await cloudDocs()).toHaveLength(0);
+  const welcomeDocs = await cloudDocs();
+  expect(welcomeDocs.map(d => d.title)).toEqual(['欢迎来到墨页']);
   async function moveTo(name) {
     await page.locator('#move-document').click();
     await page.locator('.move-folder-option').filter({hasText:name}).locator('input').check();
     await page.locator('#confirm-move').click();
   }
   await moveTo('默认目录');
-  await expect.poll(async () => (await cloudDocs()).map(d => d.content)).toEqual(['# 外部更新']);
+  await expect.poll(async () => (await cloudDocs()).map(d => d.content)).toEqual([welcomeDocs[0].content, '# 外部更新']);
   await expect.poll(() => page.evaluate(async () => {
     const dir = await window.showDirectoryPicker();
     for await (const name of dir.keys()) if (name.endsWith('.md')) return name;
     return null;
   })).toBeNull();
   await moveTo('本地资料');
-  await expect.poll(cloudDocs).toHaveLength(0);
+  await expect.poll(cloudDocs).toEqual(welcomeDocs);
   expect(await disk()).toBe('# 外部更新');
   await page.reload();
   await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
@@ -223,20 +232,33 @@ test('local edits preserve an externally changed file and stay available to down
   expect(await readFile(await (await pending).path(),'utf8')).toBe('尚未保存的本页修改');
 });
 
-test('a newly registered account saves its first document in its default cloud folder', async ({page, request}) => {
+test('registration creates the welcome guide and saves new documents in the default cloud folder', async ({page, request}) => {
   const account = 'signup_cloud';
   const password = 'test-password';
   const registered = await request.post(url+'api/register', {headers:{'X-Moye-Request':'1'},
     data:{account,name:'云盘测试',email:'signup-cloud@example.test',password,avatar:1}});
   expect(registered.ok()).toBe(true);
+  const savedGuide = await readFile(path.join(root,'doc',account,'欢迎来到墨页.md'),'utf8');
   await login(page,account,password);
   await expect(page.locator('.folder-name')).toHaveText(['默认目录']);
+  await expect(page.locator('.document-name')).toHaveText(['欢迎来到墨页']);
+  await expect(page.locator('#document-title')).toHaveValue('欢迎来到墨页');
+  await expect(page.locator('#markdown-preview img[data-type="drawio"]').first()).toBeVisible();
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el => el.CodeMirror.getValue())).toBe(savedGuide);
+  await page.locator('#format-guide').click();
+  expect(await page.locator('.guide-pane .CodeMirror').evaluate(el => el.CodeMirror.getValue())).toBe(savedGuide);
+  await page.locator('#close-dialog').click();
   await checkFolderLocation(page,'默认目录','云盘目录');
   await page.locator('#new-document').click();
   await value(page,'# 首份云盘文档');
   await expect(page.locator('#document-folder')).toHaveText('默认目录');
   await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
   expect(await readFile(path.join(root,'doc',account,'未命名文档.md'),'utf8')).toBe('# 首份云盘文档');
+  await page.getByRole('button', {name:'删除文档：欢迎来到墨页', exact:true}).click();
+  await page.locator('#confirm-delete').click();
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  await page.reload();
+  await expect(page.locator('.document-name')).toHaveText(['未命名文档']);
 });
 
 test('registration and password recovery deliver a usable password only to the matching mailbox', async ({page,request}) => {
@@ -512,7 +534,7 @@ test('changing a local binding can move Markdown byte-for-byte or keep the origi
   await page.getByRole('radio',{name:'保留在原目录'}).check();
   await page.locator('#save-folder').click();
   await expect(page.locator('#app-dialog')).toBeHidden();
-  await expect(page.locator('.document-row')).toHaveCount(0);
+  await expect(page.locator('.document-name')).toHaveText(['欢迎来到墨页']);
   expect(await names('新位置')).toEqual(['原文件.markdown']);
   expect(await names('仅切换')).toEqual([]);
   await page.reload();
@@ -608,7 +630,7 @@ test('an unreadable local folder retains its name, blocks document creation and 
     const remote = await other.newPage();
     await login(remote,account,'test-password');
     await checkBlocked(remote);
-    await expect(remote.locator('.document-name')).toHaveCount(0);
+    await expect(remote.locator('.document-name')).toHaveText(['欢迎来到墨页']);
     const {user} = await (await remote.request.get(url+'api/session')).json();
     const {workspace} = await (await remote.request.get(url+'api/workspace',{headers:{'X-Moye-User':user.id}})).json();
     expect(JSON.stringify(workspace)).not.toContain('本机实际目录');

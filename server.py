@@ -119,8 +119,19 @@ def create_user(db, body, registration=False):
         require(data['email'], 400, '请填写找回密码使用的邮箱。')
     require(not db.execute('SELECT 1 FROM users WHERE account=?', (data['account'],)).fetchone(), 409, '账号已存在。')
     check_contacts(db, data)
-    db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)',
-               (uuid.uuid4().hex, *data.values(), 0, new_password(body.get('password'))))
+    user = {'id': uuid.uuid4().hex, 'account': data['account']}
+    password_hash = new_password(body.get('password'))
+    revision = None
+    try:
+        with db:
+            db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)',
+                       (user['id'], *data.values(), 0, password_hash))
+            revision = create_welcome_workspace(user)
+    except BaseException:
+        if revision is not None:
+            (DATA / 'doc' / user['account']).unlink(missing_ok=True)
+            shutil.rmtree(DATA / 'versions' / user['id'] / revision, ignore_errors=True)
+        raise
     return {}
 
 
@@ -251,6 +262,25 @@ def cloud_put(user, body):
     if previous:
         shutil.rmtree(previous, ignore_errors=True)
     return {'revision': generation.name}
+
+
+def create_welcome_workspace(user):
+    # A classic script also makes the shared Markdown available when opened offline.
+    source = (ROOT / 'assets' / 'welcome.js').read_text('utf-8').strip()
+    template = json.loads(source.removeprefix('const MoyeWelcome = ').removesuffix(';'))
+    folder = {'id': 'default', 'name': '默认目录'}
+    document = {
+        'id': uuid.uuid4().hex,
+        'title': template['title'],
+        'content': '\n'.join([*template['intro'], '', *template['topics'], '']),
+        'folderId': folder['id'],
+        'updatedAt': int(time.time() * 1000),
+    }
+    workspace = {
+        'version': 1, 'theme': 'light', 'folders': [folder], 'documents': [document],
+        'activeFolderId': folder['id'], 'activeId': document['id'], 'collapsedFolderIds': [],
+    }
+    return cloud_put(user, {'revision': None, 'workspace': workspace})['revision']
 
 
 class Handler(BaseHTTPRequestHandler):

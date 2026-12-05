@@ -25,7 +25,7 @@ async function pickTarget(page, name) {
 test('a fresh workspace has only the default directory and no move destination', async ({ page }) => {
   await open(page);
   await expect(page.locator('.folder-name')).toHaveText(['默认目录']);
-  await expect(page.locator('.folder-count')).toHaveText('1');
+  await expect(page.locator('.folder-count')).toHaveText('2');
   await expect(page.locator('#document-folder')).toHaveText('默认目录');
   await page.locator('#move-document').click();
   await expect(page.locator('#move-folder-options input')).toHaveCount(1);
@@ -85,7 +85,7 @@ test('nonempty directories cannot be deleted and documents stay intact', async (
   const saved = await workspace(page);
   await page.getByRole('button', { name: '删除目录：默认目录', exact: true }).click();
   await expect(page.locator('#dialog-title')).toHaveText('目录中还有文档');
-  await expect(page.locator('#dialog-content')).toContainText('1 份文档');
+  await expect(page.locator('#dialog-content')).toContainText('2 份文档');
   await expect(page.locator('#confirm-delete-folder')).toHaveCount(0);
   await page.locator('#folder-delete-blocked').click();
   expect(await workspace(page)).toEqual(saved);
@@ -110,7 +110,7 @@ test('moving a document requires a selected destination and confirmation, retain
   await page.locator('#confirm-move').click();
   await expect(page.locator('#document-folder')).toHaveText('归档');
   await expect(folder(page, '归档').locator('.document-row')).toHaveCount(1);
-  await expect(folder(page, '默认目录').locator('.document-row')).toHaveCount(0);
+  await expect(folder(page, '默认目录').locator('.document-row')).toHaveCount(1);
   const after = (await workspace(page)).documents[0];
   expect(after.id).toBe(before.id); expect(after.title).toBe(before.title); expect(after.content).toBe(before.content); expect(after.updatedAt).toBe(before.updatedAt);
   expect(after.folderId).not.toBe(before.folderId);
@@ -124,7 +124,9 @@ test('empty directory deletion can be cancelled and confirmed, including the emp
   await open(page);
   await addFolder(page, '工作');
   await page.getByRole('button', { name: '打开目录：默认目录', exact: true }).click();
-  await page.locator('#move-document').click(); await pickTarget(page, '工作'); await page.locator('#confirm-move').click();
+  await page.getByRole('button', { name: '移动文档：欢迎使用墨页', exact: true }).click(); await pickTarget(page, '工作'); await page.locator('#confirm-move').click();
+  await page.getByRole('button', { name: '打开目录：默认目录', exact: true }).click();
+  await page.getByRole('button', { name: '移动文档：欢迎来到墨页', exact: true }).click(); await pickTarget(page, '工作'); await page.locator('#confirm-move').click();
   await page.getByRole('button', { name: '删除目录：默认目录', exact: true }).click();
   await page.locator('#cancel-delete-folder').click();
   await expect(page.locator('.folder-section')).toHaveCount(2);
@@ -149,13 +151,15 @@ test('creating, importing and opening converted documents uses the currently sel
   await page.locator('#html-example').click(); await page.locator('#use-converted').click();
   await expect(page.locator('#document-folder')).toHaveText('项目');
   await expect(folder(page, '项目').locator('.document-row')).toHaveCount(3);
-  await expect(folder(page, '默认目录').locator('.document-row')).toHaveCount(1);
+  await expect(folder(page, '默认目录').locator('.document-row')).toHaveCount(2);
 });
 
 test('empty workspaces persist without recreating documents or directories until a new document is requested', async ({ page }) => {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await open(page);
   await page.getByRole('button', { name: '删除文档：欢迎使用墨页', exact: true }).click();
+  await page.locator('#confirm-delete').click();
+  await page.getByRole('button', { name: '删除文档：欢迎来到墨页', exact: true }).click();
   await page.locator('#confirm-delete').click();
   await expect(page.locator('#editor-view')).toHaveClass(/no-document/);
   expect((await workspace(page)).documents).toEqual([]);
@@ -208,7 +212,7 @@ test('phone directory drawer supports creating directories, switching documents 
   await pickTarget(page, '默认目录'); await page.locator('#confirm-move').click();
   await expect(page.locator('#document-folder')).toHaveText('默认目录');
   await page.locator('#mobile-library-button').click();
-  await expect(folder(page, '默认目录').locator('.document-row')).toHaveCount(2);
+  await expect(folder(page, '默认目录').locator('.document-row')).toHaveCount(3);
   await page.getByRole('button', { name: '删除目录：手机笔记', exact: true }).click();
   await page.locator('#confirm-delete-folder').click();
   await page.locator('#close-library').click();
