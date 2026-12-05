@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import smtplib
 import ssl
 import sqlite3
@@ -23,9 +24,7 @@ from email.headerregistry import Address
 from email.message import EmailMessage
 from http import HTTPStatus
 from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = 'id,account,name,email,phone,avatar,admin'
@@ -69,6 +68,19 @@ def initialize():
             CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, uid TEXT, expires INTEGER);
             CREATE INDEX IF NOT EXISTS session_user ON sessions(uid);
             CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, amount INTEGER, until INTEGER);
+            CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, metadata TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS oauth_flows (key TEXT PRIMARY KEY, client TEXT NOT NULL,
+                params TEXT NOT NULL, expires INTEGER NOT NULL, csrf TEXT);
+            CREATE TABLE IF NOT EXISTS oauth_codes (key TEXT PRIMARY KEY, uid TEXT NOT NULL,
+                params TEXT NOT NULL, expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS oauth_tokens (key TEXT PRIMARY KEY, kind TEXT NOT NULL,
+                grant_id TEXT NOT NULL, uid TEXT NOT NULL, client TEXT NOT NULL,
+                resource TEXT NOT NULL, scopes TEXT NOT NULL, expires INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS oauth_token_user ON oauth_tokens(uid);
+            CREATE INDEX IF NOT EXISTS oauth_token_grant ON oauth_tokens(grant_id);
+            CREATE TABLE IF NOT EXISTS server_folders (id TEXT PRIMARY KEY, uid TEXT NOT NULL,
+                root TEXT NOT NULL, name TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS server_folders_user ON server_folders(uid);
         """)
         if not db.execute('SELECT 1 FROM users WHERE admin=1').fetchone():
             initial = os.environ.get('MOYE_INITIAL_ADMIN_PASSWORD')
@@ -78,6 +90,65 @@ def initialize():
                 raise Problem(400, '首次启动请设置 MOYE_INITIAL_ADMIN_PASSWORD。')
             password_hash = new_password(initial)
             db.execute('INSERT INTO users VALUES(?,?,?,?,?,?,?,?)', (uuid.uuid4().hex, 'admin', '系统管理员', '', '', 1, 1, password_hash))
+
+
+def database():
+    db = sqlite3.connect(DATA / 'accounts.sqlite3')
+    db.row_factory = sqlite3.Row
+    return closing(db)
+
+
+def token_key(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def authenticate(db, account, password):
+    require(isinstance(account, str) and len(account) <= 48 and isinstance(password, str)
+            and len(password) <= 128, 400, '登录信息格式无效。')
+    key = account.lower()
+    now = int(time.time())
+    db.execute('DELETE FROM attempts WHERE until<=?', (now,))
+    attempt = db.execute('SELECT amount FROM attempts WHERE key=?', (key,)).fetchone()
+    require(not attempt or attempt[0] < 10, 429, '尝试次数过多，请稍后再试。')
+    user = db.execute('SELECT * FROM users WHERE account=?', (account,)).fetchone()
+    salt, expected = user['hash'].split(':') if user else UNKNOWN_USER_HASH
+    if not hmac.compare_digest(digest(password, salt), expected) or not user:
+        db.execute('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET amount=amount+1',
+                   (key, now + 300))
+        db.commit()
+        raise Problem(401, '账号或密码错误。')
+    db.execute('DELETE FROM attempts WHERE key=?', (key,))
+    return user
+
+
+def session_user(db, token):
+    return db.execute('SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?',
+                      (token, int(time.time()))).fetchone()
+
+
+def public_user(user):
+    return {key: user[key] for key in FIELDS.split(',')}
+
+
+def revoke_authorizations(db, user_id):
+    db.execute('DELETE FROM oauth_tokens WHERE uid=?', (user_id,))
+    db.execute('DELETE FROM oauth_codes WHERE uid=?', (user_id,))
+
+
+def set_password_hash(db, user_id, password_hash, keep_session=''):
+    db.execute('UPDATE users SET hash=? WHERE id=?', (password_hash, user_id))
+    db.execute('DELETE FROM sessions WHERE uid=? AND token<>?', (user_id, keep_session))
+    revoke_authorizations(db, user_id)
+
+
+def update_profile(db, user, fields):
+    require(user['account'].lower() != 'guest', 403, 'guest 账号不能修改用户信息。')
+    require(fields.keys() <= {'name', 'email', 'phone'}, 400, '仅可修改真实名称、邮箱和手机号码。')
+    data = user_fields({**public_user(user), **fields})
+    check_contacts(db, data, user)
+    db.execute('UPDATE users SET name=?, email=?, phone=? WHERE id=?',
+               (data['name'], data['email'], data['phone'], user['id']))
+    return {**public_user(user), **data}
 
 
 def user_fields(body):
@@ -203,6 +274,7 @@ def recover_password(db, body, client_ip):
                              (password_hash, user['id'], user['hash'], user['email'], user['account']))
         require(updated.rowcount == 1, 409, '账号资料已变更，请重新申请找回密码。')
         db.execute('DELETE FROM sessions WHERE uid=?', (user['id'],))
+        revoke_authorizations(db, user['id'])
         db.execute('DELETE FROM attempts WHERE key=?', (user['account'].lower(),))
     return {}
 
@@ -220,22 +292,37 @@ def workspace_valid(w):
 
 
 def cloud_get(account):
-    current = DATA / 'doc' / account
+    return workspace_get(DATA / 'doc' / account, DATA / 'versions')
+
+
+def workspace_get(current, versions):
     if not current.exists():
         return {'revision': None, 'workspace': None}
-    state = json.loads((current / '.workspace.json').read_text('utf-8'))
+    generation = current.resolve()
+    require(current.is_symlink() and versions.resolve() in generation.parents, 500, '存储索引的位置无效。')
+    index = generation / '.workspace.json'
+    require(not index.is_symlink(), 500, '存储索引的位置无效。')
+    state = json.loads(index.read_text('utf-8'))
     for doc in state['documents']:
-        doc['content'] = (current / doc.pop('file')).read_bytes().decode('utf-8')
-    return {'revision': current.resolve().name, 'workspace': state}
+        filename = doc.pop('file')
+        file = generation / filename
+        require(Path(filename).name == filename and file.suffix == '.md' and not file.is_symlink(), 500, '文档索引的位置无效。')
+        doc['content'] = file.read_bytes().decode('utf-8')
+    return {'revision': generation.name, 'workspace': state}
 
 
 def cloud_put(user, body):
-    current = DATA / 'doc' / user['account']
+    return workspace_put(DATA / 'doc' / user['account'], DATA / 'versions' / user['id'], body)
+
+
+def workspace_put(current, versions, body):
     previous = current.resolve() if current.is_symlink() else None
-    require('revision' in body and body['revision'] == (previous.name if previous else None), 409, '云盘已在其他窗口更新，请先下载当前文档，再刷新页面。')
+    require(previous is None or previous.parent == versions.resolve(), 500, '存储索引的位置无效。')
+    require('revision' in body and body['revision'] == (previous.name if previous else None), 409,
+            '云盘已在其他窗口更新，请先下载当前文档，再刷新页面。' if current.parent == DATA / 'doc'
+            else '服务器本地目录已在其他窗口更新，请先下载当前文档，再刷新页面。')
     w = body.get('workspace')
     workspace_valid(w)
-    versions = DATA / 'versions' / user['id']
     versions.mkdir(exist_ok=True)
     generation = Path(tempfile.mkdtemp(dir=versions))
     link = versions / ('link-' + uuid.uuid4().hex)
@@ -283,69 +370,18 @@ def create_welcome_workspace(user):
     return cloud_put(user, {'revision': None, 'workspace': workspace})['revision']
 
 
-class Handler(BaseHTTPRequestHandler):
-    def send_data(self, code, payload, mime='application/json; charset=utf-8', frame='DENY'):
-        if not isinstance(payload, bytes):
-            payload = json.dumps(payload, ensure_ascii=False).encode()
-        self.send_response(code)
-        self.send_header('Content-Type', mime)
-        self.send_header('Content-Length', str(len(payload)))
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('X-Frame-Options', frame)
-        if getattr(self, 'cookie', None):
-            self.send_header('Set-Cookie', self.cookie)
-        self.end_headers()
-        self.wfile.write(payload)
+class WebAPI:
+    def __init__(self, request, base_url, storage):
+        self.command = request.method
+        self.headers = request.headers
+        self.client_ip = request.client.host if request.client else 'unknown'
+        self.secure = base_url.startswith('https://')
+        self.cookie = None
+        self.storage = storage
 
     def set_cookie(self, token, age):
-        secure = '; Secure' if self.headers.get('X-Forwarded-Proto') == 'https' else ''
+        secure = '; Secure' if self.secure else ''
         self.cookie = f'moye_session={token}; Path=/moye/; HttpOnly; SameSite=Strict; Max-Age={age}{secure}'
-
-    def handle_request(self):
-        try:
-            path = unquote(urlsplit(self.path).path)
-            if self.command == 'GET' and path in ('/', '/moye'):
-                self.send_response(302)
-                self.send_header('Location', '/moye/')
-                self.end_headers()
-                return
-            if not path.startswith('/moye/api/'):
-                relative = path.removeprefix('/moye/') or 'index.html'
-                allowed = relative in ('index.html', 'app.js', 'account.js', 'directory.js', 'styles.css', 'accounts.css', 'content.css') or relative.startswith(('vendor/', 'assets/'))
-                require(self.command == 'GET' and path.startswith('/moye/') and allowed and not any(p in ('.','..','') for p in relative.split('/')), 404, '文件不存在。')
-                file = ROOT / relative
-                require(file.is_file() and ROOT in file.resolve().parents, 404, '文件不存在。')
-                mime = mimetypes.guess_type(file.name)[0] or {'.eot': 'application/vnd.ms-fontobject'}.get(file.suffix.lower(), 'application/octet-stream')
-                # The draw.io adapter is embedded by the editor page itself.
-                self.send_data(200, file.read_bytes(), mime, 'SAMEORIGIN' if relative == 'vendor/drawio/drawio.html' else 'DENY')
-                return
-            body = {}
-            if self.command != 'GET':
-                require(self.headers.get('Content-Type', '').split(';')[0] == 'application/json' and self.headers.get('X-Moye-Request') == '1', 403, '请求来源无效。')
-                origin = self.headers.get('Origin')
-                require(not origin or urlsplit(origin).netloc == self.headers.get('Host'), 403, '请求来源无效。')
-                size = int(self.headers.get('Content-Length', '0'))
-                require(0 < size <= MAX_BODY, 413, '保存内容超过大小限制。')
-                body = json.loads(self.rfile.read(size))
-                require(isinstance(body, dict), 400, '请求内容无效。')
-            with closing(sqlite3.connect(DATA / 'accounts.sqlite3')) as db:
-                db.row_factory = sqlite3.Row
-                if self.command == 'POST' and path == '/moye/api/recover':
-                    result = recover_password(db, body, self.client_address[0])
-                else:
-                    with LOCK, db:
-                        result = self.api(db, path[10:], body)
-            self.send_data(200, result)
-        except Problem as e:
-            self.send_data(e.code, {'error': e.message})
-        except (ValueError, TypeError, RecursionError):
-            self.send_data(400, {'error': '请求格式无效。'})
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        except Exception:
-            self.log_error('request failed', )
-            self.send_data(500, {'error': '服务器读写失败，请检查存储并重试。'})
 
     def api(self, db, route, b):
         method = self.command
@@ -353,34 +389,20 @@ class Handler(BaseHTTPRequestHandler):
         cookies = SimpleCookie()
         cookies.load(self.headers.get('Cookie', ''))
         raw = cookies['moye_session'].value if 'moye_session' in cookies else ''
-        token = hashlib.sha256(raw.encode()).hexdigest()
-        session = db.execute('SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?', (token, now)).fetchone()
-        def public(u):
-            return {k: u[k] for k in FIELDS.split(',')}
+        token = token_key(raw)
+        session = session_user(db, token)
         if (method, route) == ('GET', 'session'):
-            return {'user': public(session) if session else None}
+            return {'user': public_user(session) if session else None}
         if (method, route) == ('POST', 'register'):
-            limit_requests(db, 'register:' + self.client_address[0], 20, 300)
+            limit_requests(db, 'register:' + self.client_ip, 20, 300)
             return create_user(db, b, registration=True)
         if (method, route) == ('POST', 'login'):
-            account, password = b.get('account'), b.get('password')
-            require(isinstance(account, str) and len(account) <= 48 and isinstance(password, str) and len(password) <= 128, 400, '登录信息格式无效。')
-            key = account.lower()
-            db.execute('DELETE FROM attempts WHERE until<=?', (now,))
-            attempt = db.execute('SELECT amount FROM attempts WHERE key=?', (key,)).fetchone()
-            require(not attempt or attempt[0] < 10, 429, '尝试次数过多，请稍后再试。')
-            user = db.execute('SELECT * FROM users WHERE account=?', (account,)).fetchone()
-            salt, expected = user['hash'].split(':') if user else UNKNOWN_USER_HASH
-            if not hmac.compare_digest(digest(password, salt), expected) or not user:
-                db.execute('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET amount=amount+1', (key, now + 300))
-                db.commit()
-                raise Problem(401, '账号或密码错误。')
-            db.execute('DELETE FROM attempts WHERE key=?', (key,))
+            user = authenticate(db, b.get('account'), b.get('password'))
             db.execute('DELETE FROM sessions WHERE expires<=? OR token=?', (now, token))
             raw = secrets.token_urlsafe(32)
             db.execute('INSERT INTO sessions VALUES(?,?,?)', (hashlib.sha256(raw.encode()).hexdigest(), user['id'], now+43200))
             self.set_cookie(raw, 43200)
-            return {'user': public(user)}
+            return {'user': public_user(user)}
         require(session, 401, '登录已失效，请重新登录。')
         require(self.headers.get('X-Moye-User') == session['id'], 403, '登录账号已变更，请重新打开编辑器。')
         if (method, route) == ('POST', 'logout'):
@@ -389,17 +411,32 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         if (method, route) == ('PUT', 'password'):
             require_password_self_service(session['account'])
-            db.execute('UPDATE users SET hash=? WHERE id=?', (new_password(b.get('password')), session['id']))
-            db.execute('DELETE FROM sessions WHERE uid=? AND token<>?', (session['id'], token))
+            set_password_hash(db, session['id'], new_password(b.get('password')), token)
             return {}
         if (method, route) == ('PUT', 'profile'):
-            require(session['account'].lower() != 'guest', 403, 'guest 账号不能修改用户信息。')
-            require(b.keys() <= {'name', 'email', 'phone'}, 400, '仅可修改真实名称、邮箱和手机号码。')
-            data = user_fields({**public(session), **b})
-            check_contacts(db, data, session)
-            db.execute('UPDATE users SET name=?, email=?, phone=? WHERE id=?',
-                       (data['name'], data['email'], data['phone'], session['id']))
-            return {'user': {**public(session), **data}}
+            return {'user': update_profile(db, session, b)}
+        if (method, route) == ('GET', 'mcp-connections'):
+            return {'connections': [dict(row) for row in db.execute(
+                """SELECT t.client AS client_id, json_extract(c.metadata,'$.client_name') AS client_name,
+                   MAX(t.expires) AS expires_at FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.id=t.client
+                   WHERE t.uid=? AND t.expires>? GROUP BY t.client""",
+                (session['id'], now))]}
+        if (method, route) == ('POST', 'mcp-revoke'):
+            client = b.get('client_id')
+            require(isinstance(client, str), 400, '缺少客户端标识。')
+            db.execute('DELETE FROM oauth_tokens WHERE uid=? AND client=?', (session['id'], client))
+            db.execute("DELETE FROM oauth_codes WHERE uid=? AND json_extract(params,'$.client_id')=?", (session['id'], client))
+            return {}
+        if (method, route) == ('GET', 'server-folders'):
+            return {'folders': self.storage.local_folders(db, session)}
+        if re.fullmatch(r'server-folders/srv-[0-9a-f]{32}', route):
+            folder_id = route.split('/')[-1]
+            if method == 'GET':
+                return self.storage.local_get(db, session, folder_id)
+            if method == 'PUT':
+                return self.storage.local_put(db, session, folder_id, b)
+            if method == 'DELETE':
+                return self.storage.local_remove(db, session, folder_id, b.get('revision'))
         if route == 'workspace':
             if method == 'GET':
                 return cloud_get(session['account'])
@@ -416,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == 'DELETE':
             require(not target['admin'], 400, '系统管理员账号需保留。')
             db.execute('DELETE FROM sessions WHERE uid=?', (target['id'],))
+            revoke_authorizations(db, target['id'])
             db.execute('DELETE FROM users WHERE id=?', (target['id'],))
             # Keep the data generation under the old immutable user ID for recovery.
             (DATA / 'doc' / target['account']).unlink(missing_ok=True)
@@ -426,9 +464,10 @@ class Handler(BaseHTTPRequestHandler):
             require(not target['admin'] or data['account'] == target['account'], 400, '系统管理员的登录账号不可修改。')
             require(not db.execute('SELECT 1 FROM users WHERE account=? AND id<>?', (data['account'], target['id'])).fetchone(), 409, '账号已存在。')
             if b.get('password'):
-                db.execute('UPDATE users SET hash=? WHERE id=?', (new_password(b['password']), target['id']))
-            if b.get('password') or data['account'] != target['account']:
+                set_password_hash(db, target['id'], new_password(b['password']), token)
+            if data['account'] != target['account']:
                 db.execute('DELETE FROM sessions WHERE uid=? AND token<>?', (target['id'], token))
+                revoke_authorizations(db, target['id'])
             db.execute('UPDATE users SET account=?, name=?, email=?, phone=?, avatar=? WHERE id=?', (*data.values(), target['id']))
             current = DATA / 'doc' / target['account']
             if target['account'] != data['account'] and current.is_symlink():
@@ -436,15 +475,16 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         raise Problem(405, HTTPStatus.METHOD_NOT_ALLOWED.phrase)
 
-    do_GET = do_POST = do_PUT = do_DELETE = handle_request
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--data', default=os.environ.get('MOYE_DATA_DIR', str(Path.home() / '.moye')))
     args = parser.parse_args()
+    if sys.version_info < (3, 12):
+        parser.error('账号服务需要 Python 3.12。请按 README 安装依赖后运行 npm start。')
+    if not shutil.which('node') or not (ROOT / 'node_modules' / 'jsdom' / 'package.json').is_file():
+        parser.error('MCP 的 HTML 转换需要 Node.js 24 LTS 及项目依赖。请先运行 npm ci。')
     os.umask(0o077)
     DATA = Path(args.data).resolve()
     if DATA == ROOT or ROOT in DATA.parents:
@@ -453,6 +493,22 @@ if __name__ == '__main__':
         initialize()
     except Problem as error:
         parser.error(error.message)
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f'墨页 http://{args.host}:{server.server_port}/moye/', flush=True)
-    server.serve_forever()
+    try:
+        from moye_http import create_app
+        import uvicorn
+    except ImportError:
+        parser.error('请先在 Python 虚拟环境安装 requirements.txt。')
+
+    with socket.create_server((args.host, args.port)) as listener:
+        port = listener.getsockname()[1]
+        base_url = os.environ.get('MOYE_PUBLIC_BASE_URL') or f'http://127.0.0.1:{port}/moye'
+        loopback_hosts = {'127.0.0.1', 'localhost'}
+        if args.host not in loopback_hosts and base_url.startswith('http:'):
+            parser.error('远程访问需要配置 HTTPS 的 MOYE_PUBLIC_BASE_URL。')
+        try:
+            app = create_app(sys.modules[__name__], base_url, port)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            parser.error(f'MCP 配置无效。{error}')
+        server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
+        print(f'墨页 http://127.0.0.1:{port}/moye/', flush=True)
+        server.run(sockets=[listener])

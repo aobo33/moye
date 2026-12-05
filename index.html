@@ -31,17 +31,38 @@
   <script defer src="assets/list-markers.js"></script>
   <script defer src="assets/list-editing.js"></script>
 <script defer src="assets/drawio.js"></script>
+  <script defer src="assets/html-conversion.js"></script>
   <script defer src="assets/welcome.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body class="at-login">
+  <!-- moye:login-shell -->
   <section id="login-page" aria-label="墨页登录">
     <header class="login-mast"><div class="brand"><span class="brand-mark">m<span>•</span></span><span>墨页<small>MARKDOWN STUDIO</small></span></div></header>
     <div class="login-layout">
       <div class="login-intro"><div class="book-art" aria-hidden="true"><div class="book-shadow"></div><div class="book-cover"></div><div class="book-pages"></div><div class="book-face"><i></i><span>墨<br>页</span><b></b></div><div class="book-ribbon"></div></div><h1>欢迎使用墨页文档</h1><p>落笔成墨，页载真知</p></div>
-      <div class="login-card"><h2>账号登录</h2><p class="register-line">没有账号？<button id="register-link" class="text-button">免费注册</button></p><form id="login-form"><label for="login-account">用户账号</label><input id="login-account" name="username" class="dialog-input" required autocomplete="username" maxlength="48" placeholder="请输入账号"><div class="password-label"><label for="login-password">密码</label><button type="button" id="recover-link" class="text-button">找回密码</button></div><input id="login-password" name="password" type="password" class="dialog-input" required autocomplete="current-password" maxlength="128" placeholder="请输入密码"><div id="login-error" role="status"></div><button class="button button-primary" type="submit">登录</button></form><div class="login-divider"><span>或</span></div><button id="guest-login" class="button button-outline">以游客身份体验</button></div>
+      <div class="login-card">
+        <!-- moye:login-card -->
+        <h2>账号登录</h2>
+        <p class="register-line">没有账号？<button id="register-link" class="text-button">免费注册</button></p>
+        <form id="login-form">
+          <!-- moye:login-fields -->
+          <label for="login-account">用户账号</label><input id="login-account" name="username" class="dialog-input" required autocomplete="username" maxlength="48" placeholder="请输入账号">
+          <div class="password-label"><label for="login-password">密码</label>
+            <!-- moye:recovery --><button type="button" id="recover-link" class="text-button">找回密码</button><!-- /moye:recovery -->
+          </div>
+          <input id="login-password" name="password" type="password" class="dialog-input" required autocomplete="current-password" maxlength="128" placeholder="请输入密码">
+          <!-- /moye:login-fields -->
+          <div id="login-error" role="status"></div>
+          <button class="button button-primary" type="submit">登录</button>
+        </form>
+        <div class="login-divider"><span>或</span></div>
+        <button id="guest-login" class="button button-outline">以游客身份体验</button>
+        <!-- /moye:login-card -->
+      </div>
     </div>
   </section>
+  <!-- /moye:login-shell -->
   <a class="skip-link" href="#workspace">跳至编辑区</a>
   <aside id="main-sidebar" class="sidebar" aria-label="主导航">
     <a href="#" class="brand" aria-label="墨页首页"><span class="brand-mark">m<span>•</span></span><span>墨页<small>MARKDOWN STUDIO</small></span></a>
@@ -63,7 +84,7 @@
   <div class="app-main">
     <header class="app-header">
       <div class="breadcrumb"><button id="mobile-library-button" class="icon-button" title="打开我的文档" aria-label="打开我的文档" aria-expanded="false" aria-controls="document-library"><span data-icon="folder"></span></button><button id="sidebar-toggle" class="icon-button" aria-expanded="true" aria-controls="main-sidebar" aria-label="收起左侧导航" title="收起左侧导航"><span data-icon="panel"></span></button><span class="workspace-label">工作空间</span><span class="crumb-divider">/</span><strong id="view-title">文档编辑</strong></div>
-      <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>导入本地文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret" data-icon="chevron" aria-hidden="true"></span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
+      <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>导入本地文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret" data-icon="chevron" aria-hidden="true"></span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="user-mcp" hidden>MCP 授权</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
     </header>
     <main id="workspace" tabindex="-1">
       <section id="editor-view" class="view active" aria-label="Markdown 文档编辑">

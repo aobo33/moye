@@ -1,16 +1,20 @@
 {
   "name": "moye-markdown-editor",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "private": true,
   "description": "支持账号、云盘和本地目录的 Markdown 编辑器与 HTML 双向转换工具",
   "scripts": {
-    "start": "python3 server.py",
+    "start": "node scripts/start-moye.cjs",
     "sync-styles": "node scripts/sync-export-style.mjs",
     "build:drawio": "node scripts/build-drawio-resources.mjs",
-    "check": "node --check app.js && node --check assets/list-markers.js && node --check assets/list-editing.js && node --check assets/drawio.js && node --check assets/image-layout.js && node --check vendor/drawio/drawio-config.js && node --check vendor/drawio/drawio-bootstrap.js && node --check vendor/drawio/drawio-app.js && node --check account.js && node --check directory.js && node --check assets/folder-storage.js && node scripts/sync-export-style.mjs --check && node scripts/build-drawio-resources.mjs --check",
-    "test": "playwright test"
+    "check": "node --check app.js && node --check assets/list-markers.js && node --check assets/list-editing.js && node --check assets/drawio.js && node --check assets/html-conversion.js && node --check assets/image-layout.js && node --check vendor/drawio/drawio-config.js && node --check vendor/drawio/drawio-bootstrap.js && node --check vendor/drawio/drawio-app.js && node --check account.js && node --check directory.js && node --check assets/folder-storage.js && node scripts/sync-export-style.mjs --check && node scripts/build-drawio-resources.mjs --check && python3 -m py_compile server.py moye_http.py moye_oauth.py moye_storage.py moye_tools.py",
+    "test": "playwright test",
+    "test:mcp": "playwright test tests/mcp.spec.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2"
+  },
+  "dependencies": {
+    "jsdom": "31.0.1"
   }
 }

@@ -46,11 +46,11 @@ body:not(.at-login) #login-page{display:none}
   padding:clamp(12px,2vw,24px);overflow:hidden;
 }
 #app-dialog:has(.guide-panes) #dialog-content{flex:1;min-height:0}
-.guide-panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:100%;overflow:hidden;border:1px solid var(--line);border-radius:9px}
+.guide-panes{--editor-padding-top:16px;--editor-padding-bottom:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:100%;overflow:hidden;border:1px solid var(--line);border-radius:9px}
 .guide-pane{display:flex;flex-direction:column;min-height:0;min-width:0}
 .guide-pane + .guide-pane{border-left:1px solid var(--line)}
 .guide-pane>label,.guide-pane>h3{margin:0;padding:8px 14px;background:var(--soft);border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
-#guide-source,.guide-pane>.format-guide-content{flex:1;min-height:0;overflow:auto;padding:16px}
+#guide-source,.guide-pane>.format-guide-content{flex:1;min-height:0;overflow:auto;padding:var(--editor-padding-top) 16px var(--editor-padding-bottom)}
 #guide-source{width:100%;border:0;resize:none;background:var(--surface);color:var(--text);font:13px/1.65 ui-monospace,monospace}
 @media(max-width:680px){
   .guide-panes{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr))}

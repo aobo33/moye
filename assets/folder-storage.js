@@ -7,7 +7,10 @@ const MoyeFolderStorage = (() => {
     return pref?.mounts || (pref?.handle ? [{key:'legacy', handle:pref.handle}] : []);
   }
 
-  async function open({userId, cloud, local, pref, fixed}) {
+  const isServer = key => key.startsWith('server:');
+  const isDevice = key => key !== 'cloud' && !isServer(key);
+
+  async function open({userId, cloud, serverTargets, local, pref, fixed}) {
     const stores = new Map();
     const remembered = bindings(pref);
     const failed = new Map();
@@ -19,12 +22,12 @@ const MoyeFolderStorage = (() => {
     } catch (_) { deviceId = null; }
     const selectionKey = 'moye.folder-selection.' + userId;
     const usedIds = new Set();
-    const singleFolder = key => key !== 'cloud' && key !== 'legacy';
+    const singleFolder = key => isDevice(key) && key !== 'legacy';
     const cloudState = cloud.workspace || initial(remembered.length ? [] : [{id:'default', name:'默认目录'}]);
     const workspace = {...cloudState, folders:[], documents:[], collapsedFolderIds:[]};
 
     function mount(key, target, disk) {
-      const localStore = key !== 'cloud';
+      const localStore = isDevice(key);
       const saved = JSON.stringify(disk);
       const binding = remembered.find(entry => entry.key === key);
       const excluded = binding?.excluded || [];
@@ -34,7 +37,7 @@ const MoyeFolderStorage = (() => {
         let id = d.id;
         if (usedIds.has(id)) {
           id = crypto.randomUUID();
-          target.rekey(d.id, id);
+          target.rekey?.(d.id, id);
           if (disk.activeId === d.id) disk.activeId = id;
           d.id = id;
         }
@@ -50,7 +53,7 @@ const MoyeFolderStorage = (() => {
       workspace.documents.push(...part.documents);
       if (singleFolder(key)) {
         if (disk.folderCollapsed) workspace.collapsedFolderIds.push(localId(key,'root'));
-      } else workspace.collapsedFolderIds.push(...(disk.collapsedFolderIds || []).map(id => key === 'cloud' ? id : localId(key,id)));
+      } else workspace.collapsedFolderIds.push(...(disk.collapsedFolderIds || []).map(id => isDevice(key) ? localId(key,id) : id));
       if (key === 'legacy' && pref?.handle) {
         workspace.activeFolderId = localId(key, disk.activeFolderId || disk.folders[0]?.id);
         workspace.activeId = disk.activeId;
@@ -58,6 +61,12 @@ const MoyeFolderStorage = (() => {
       }
     }
     merge('cloud', cloud, cloudState);
+    for (const target of serverTargets) {
+      if (target.error) {
+        failed.set(target.key, {message:'服务器本地目录暂不可用，请刷新后重试。'});
+        workspace.folders.push({...target.folder, storage:target.key});
+      } else merge(target.key, target, target.workspace);
+    }
     // Only logical folder identifiers and names travel with the account.
     const libraries = cloudState.localLibraries || {};
     const deviceFolders = libraries[deviceId] || [];
@@ -93,7 +102,7 @@ const MoyeFolderStorage = (() => {
       }
     }
     function catalog(folders) {
-      return folders.filter(f => f.storage && f.storage !== 'cloud' && !foreign.has(f.id))
+      return folders.filter(f => f.storage && isDevice(f.storage) && !foreign.has(f.id))
         .map(({id,name,storage}) => ({id,name,storage}));
     }
     try {
@@ -253,7 +262,7 @@ const MoyeFolderStorage = (() => {
         return {...disk, folders, documents, folderDisplayName:own[0]?.name || disk.folderDisplayName,
           folderCollapsed:state.collapsedFolderIds.includes(own[0]?.id)};
       }
-      const ids = new Map(own.map(f => [f.id, key === 'cloud' ? f.id : f.id.slice(key.length + 1)]));
+      const ids = new Map(own.map(f => [f.id, isDevice(key) ? f.id.slice(key.length + 1) : f.id]));
       const folders = own.map(f => ({id:ids.get(f.id), name:f.name}));
       const documents = state.documents.filter(d => ids.has(d.folderId)).map(d => ({...d, folderId:ids.get(d.folderId)}));
       folders.push(...store.disk.folders.filter(f => store.excluded.includes(f.id)));
@@ -267,7 +276,7 @@ const MoyeFolderStorage = (() => {
     }
     async function checkRead(folder) {
       const store = stores.get(folder?.storage);
-      if (!store || store.key === 'cloud' || failed.has(store.key) || foreign.has(folder.id)) return false;
+      if (!store || !isDevice(store.key) || failed.has(store.key) || foreign.has(folder.id)) return false;
       const handle = store.target.handle;
       try {
         if (await handle.queryPermission({mode:'readwrite'}) !== 'granted') throw new Error('请重新授权读取本地目录。');
@@ -281,7 +290,8 @@ const MoyeFolderStorage = (() => {
     async function write(store, data) {
       const serialized = JSON.stringify(data);
       if (serialized !== store.saved) {
-        if (store.key === 'cloud') await store.target.save(data);
+        if (isServer(store.key) && !data.folders.length) await store.target.remove();
+        else if (!isDevice(store.key)) await store.target.save(data);
         else await navigator.locks.request('moye-folder-bindings-' + userId, async () => {
           await boundEntry(bindings(await MoyeDirectory.preference(userId)), store);
           try { await store.target.save(data); }
@@ -316,7 +326,8 @@ const MoyeFolderStorage = (() => {
       }
       for (const {key, store, next, outgoing} of updates) {
         if (outgoing.length) await write(store, next);
-        if (key !== 'cloud' && !state.folders.some(f => f.storage === key) && !(fixed && key === fixedKey)) {
+        if (isServer(key) && !next.folders.length) stores.delete(key);
+        if (isDevice(key) && !state.folders.some(f => f.storage === key) && !(fixed && key === fixedKey)) {
           await changeBindings(async current => {
             const entry = await boundEntry(current, store);
             return current.filter(item => item !== entry);
@@ -332,7 +343,7 @@ const MoyeFolderStorage = (() => {
       catalogChanged:!!deviceId && JSON.stringify(catalog(workspace.folders)) !== JSON.stringify(deviceFolders),
       unavailable:folder => !!folder && (foreign.has(folder.id) || missing.has(folder.id) || failed.has(folder.storage)),
       failure:folder => foreign.has(folder.id) ? '本地目录仅适合当前设备使用，跨设备无法读取' : missing.has(folder.id) ? '当前浏览器没有此目录的授权记录。' : failed.get(folder.storage)?.message,
-      canRetry:folder => !foreign.has(folder.id) && failed.has(folder.storage),
+      canRetry:folder => !isServer(folder.storage) && !foreign.has(folder.id) && failed.has(folder.storage),
       async retry(folder) {
         const {entry} = failed.get(folder.storage);
         await local(entry.handle, true, entry.excluded);

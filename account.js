@@ -31,6 +31,24 @@
       const next = await api('workspace','PUT',{revision, workspace}); revision = next.revision;
     }};
   }
+  async function serverFolders() {
+    const {folders} = await api('server-folders');
+    return Promise.all(folders.map(async folder => {
+      const route = 'server-folders/' + encodeURIComponent(folder.id);
+      const key = 'server:' + folder.id;
+      try {
+        const result = await api(route);
+        let revision = result.revision;
+        return {key, mode:'server-local', label:folder.root, workspace:result.workspace,
+          async save(workspace) { revision = (await api(route, 'PUT', {revision, workspace})).revision; },
+          async remove() { await api(route, 'DELETE', {revision}); }
+        };
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) throw error;
+        return {key, folder, error:error.message};
+      }
+    }));
+  }
   async function verifySession() {
     if (!user || (await api('session')).user?.id !== user.id) throw new Error('登录已失效，请下载编辑内容并重新登录。');
   }
@@ -52,6 +70,7 @@
     if (user) $('#user-avatar').src = avatarURL(user.avatar);
     $('#user-exit').textContent = user ? '退出登录' : '返回登录';
     $('#admin-entry').hidden = $('#menu-admin').hidden = !user?.admin;
+    $('#user-mcp').hidden = !user;
   }
   function dialog(title, body, wide = false) {
     if (panel.open) panel.close();
@@ -82,6 +101,29 @@
     $('#user-button').setAttribute('aria-expanded',String(open));
   }
   function guestMessage() { editor.toast('游客模式不支持',true); }
+  async function mcpConnections() {
+    if (!user) return guestMessage();
+    const {connections} = await api('mcp-connections');
+    dialog('MCP 授权', '<p>连接地址 <code>' + esc(new URL('mcp', location.href).href) + '</code></p><ul id="mcp-connections-list"></ul>');
+    const list = $('#mcp-connections-list');
+    if (!connections.length) {
+      list.textContent = '暂未连接 Agent。';
+      return;
+    }
+    for (const {client_id, client_name} of connections) {
+      const item = document.createElement('li');
+      item.textContent = (client_name || client_id) + ' ';
+      const revoke = document.createElement('button');
+      revoke.textContent = '撤销授权';
+      revoke.className = 'button button-outline';
+      revoke.onclick = guarded(async () => {
+        await api('mcp-revoke','POST',{client_id});
+        await mcpConnections();
+      });
+      item.append(revoke);
+      list.append(item);
+    }
+  }
   async function profile() {
     if (!user) return guestMessage();
     const current = (await api('session')).user;
@@ -189,7 +231,8 @@
   async function signedIn() {
     let pref;
     try { pref = await MoyeDirectory.preference(user.id); } catch (_) { /* Cloud works without IndexedDB. */ }
-    const library = await MoyeFolderStorage.open({userId:user.id, cloud:await cloud(), local, pref, fixed:hasFixedSettings()});
+    const [cloudTarget, serverTargets] = await Promise.all([cloud(), serverFolders()]);
+    const library = await MoyeFolderStorage.open({userId:user.id, cloud:cloudTarget, serverTargets, local, pref, fixed:hasFixedSettings()});
     editor.open(library);
     document.body.classList.remove('at-login');
     renderIdentity();
@@ -227,7 +270,7 @@
     $('#user-button').onclick = () => setMenu($('#user-menu').hidden);
     document.addEventListener('click',event => { if (!event.target.closest('.user-controls')) setMenu(false); });
     document.addEventListener('keydown',event => { if (event.key === 'Escape' && !$('#user-menu').hidden) { setMenu(false); $('#user-button').focus(); } });
-    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
+    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#user-mcp':mcpConnections,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
     for (const [selector,fn] of Object.entries(actions)) $(selector).onclick = guarded(async () => { setMenu(false); await fn(); });
     if (guestFlag()) return guest();
     if (location.protocol !== 'file:') {

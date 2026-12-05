@@ -1,0 +1,10 @@
+.mcp-client{margin:0 0 18px;color:#617469;overflow-wrap:anywhere}
+.mcp-permissions{margin-top:14px;border:1px solid #e1e8df;border-radius:8px;padding:9px 12px;color:#40594b;font-size:12px}
+.mcp-permissions summary{cursor:pointer;font-weight:600}
+.mcp-permissions ul{margin:6px 0;padding-left:18px}
+.mcp-permissions p{margin:6px 0;overflow-wrap:anywhere}
+.mcp-consent-actions{display:grid;grid-template-columns:1fr auto;gap:10px}
+.mcp-consent-actions .button-outline{padding-inline:16px}
+.mcp-authorized{text-align:center}
+.mcp-authorized p{margin:6px 0 24px;color:#617469}
+.mcp-success-icon{display:grid;place-items:center;width:48px;height:48px;margin:0 auto 16px;border-radius:50%;background:#e6f2e9;color:#31634f;font-size:26px}

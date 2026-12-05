@@ -8,7 +8,7 @@ let root, server, url;
 const adminPass = require('node:crypto').randomUUID();
 test.beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(),'moye-accounts-'));
-  server = spawn('python3',['server.py','--port','0','--data',root],{cwd:path.resolve(__dirname,'..'),env:{...process.env,MOYE_INITIAL_ADMIN_PASSWORD:adminPass}});
+  server = spawn('node',['scripts/start-moye.cjs','--port','0','--data',root],{cwd:path.resolve(__dirname,'..'),env:{...process.env,MOYE_PUBLIC_BASE_URL:'',MOYE_INITIAL_ADMIN_PASSWORD:adminPass}});
   let log = '';
   server.stderr.on('data', chunk => { log += chunk; });
   const output = await Promise.race([once(server.stdout,'data'), once(server,'exit').then(() => { throw new Error(log || 'Server closed'); })]);
@@ -602,7 +602,7 @@ test('an unreadable local folder retains its name, blocks document creation and 
   await login(page,account,'test-password');
   await page.locator('#new-folder').click();
   await page.getByRole('radio',{name:'本地目录'}).check();
-  await expect(page.locator('.folder-device-note')).toHaveText('本地目录仅适合当前设备使用，跨设备无法读取');
+  await expect(page.locator('.folder-device-note')).toHaveText('本地目录仅适合当前设备使用，MCP服务和跨设备无法读取和使用');
   await page.locator('#cancel-folder').click();
   await addLocalFolder(page,'我的本地手稿');
   await page.locator('#new-document').click();

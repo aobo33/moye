@@ -99,7 +99,7 @@
   const folderOrder = new Intl.Collator('zh-CN', {numeric:true});
   function sortedFolders() { return [...state.folders].sort((a,b) => folderOrder.compare(a.name,b.name)); }
   function storageKey(folder) { return folder?.storage || (destination ? 'cloud' : 'browser'); }
-  const localDeviceNote = '本地目录仅适合当前设备使用，跨设备无法读取';
+  const localDeviceNote = '本地目录仅适合当前设备使用，MCP服务和跨设备无法读取和使用';
   function unreadable(folder) { return Boolean(destination?.unavailable(folder)); }
   function folderIcon(folder) {
     if (unreadable(folder)) return 'drive-error';
@@ -108,6 +108,7 @@
   }
   function storageDescription(key) {
     if (key === 'browser') return '当前浏览器';
+    if (key.startsWith('server:')) return '服务器本地目录' + (destination.label(key) ? ' · ' + destination.label(key) : '');
     return (key === 'cloud' ? '线上云盘目录 ' : '本地存储目录 ') + destination.label(key);
   }
   function folderDocuments(id) { return state.documents.filter((doc) => doc.folderId === id); }
@@ -607,32 +608,7 @@
       }
     });
   }
-  function safeFragment(rawHTML) {
-    const fragment = DOMPurify.sanitize(rawHTML, {
-      USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true,
-      FORBID_TAGS: ['style', 'form', 'iframe', 'object', 'embed', 'audio', 'video', 'source', 'link', 'meta', 'button', 'textarea', 'select'],
-      FORBID_ATTR: ['style', 'srcset', 'autofocus', 'contenteditable', 'name'],
-      ADD_ATTR: ['align', 'data-list-style', 'data-type', 'data-xml'],
-    });
-    fragment.querySelectorAll('input').forEach((el) => {
-      if (el.type !== 'checkbox') el.remove();
-      else { el.disabled = true; el.removeAttribute('id'); }
-    });
-    fragment.querySelectorAll('img').forEach((img) => {
-      const src = img.getAttribute('src') || '';
-      if (/^data:/i.test(src) && !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) img.removeAttribute('src');
-      // Only a valid, encoded mxGraphModel may travel with a draw.io image.
-      if (img.dataset.type === 'drawio' && (img.dataset.xml === undefined || !MoyeDrawio.decodeXML(img.dataset.xml))) {
-        img.removeAttribute('data-type');
-        img.removeAttribute('data-xml');
-      }
-    });
-    fragment.querySelectorAll('a').forEach((a) => {
-      const href = a.getAttribute('href') || '';
-      if (href && !href.startsWith('#')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
-    });
-    return fragment;
-  }
+  const {safeFragment, convertHTMLContent} = MoyeConversion;
   function htmlFromFragment(fragment) {
     const container = document.createElement('template');
     container.content.append(fragment.cloneNode(true));
@@ -1196,86 +1172,6 @@
     if (type === 'table') cm.replaceSelection('\n| 标题一 | 标题二 |\n| --- | --- |\n| 内容 | 内容 |\n| 内容 | 内容 |\n');
     if (type === 'hr') cm.replaceSelection('\n\n---\n\n');
   }
-  const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', emDelimiter: '*', strongDelimiter: '**' });
-  turndown.use([turndownPluginGfm.strikethrough, turndownPluginGfm.taskListItems]);
-  turndown.addRule('strikethrough', { filter: ['del', 's', 'strike'], replacement: (content) => '~~' + content + '~~' });
-  function isTableHeaderRow(row) {
-    const cells = Array.from(row.cells);
-    if (!cells.length) return false;
-    if (row.parentNode.nodeName === 'THEAD' || cells.every((cell) => cell.nodeName === 'TH')) return true;
-    // Spreadsheet and rich-text exports often use <td> even for headings.
-    // Infer only short, recognizable column labels, keeping other first rows as data.
-    const labels = /^(系统|需求描述|需求|描述|核心业务价值|业务价值|价值|进度|状态|上线时间|时间|日期|名称|姓名|编号|序号|项目|任务|负责人|部门|类别|类型|数量|单价|金额|备注|标题|内容|格式|支持|name|id|description|status|progress|date|time|system|type|owner|quantity|price|amount|notes?)$/i;
-    const text = cells.map((cell) => cell.textContent.replace(/\s+/g, ' ').trim());
-    return cells.every((cell) => cell.rowSpan === 1) && text.every((value) => value.length <= 40) && text.filter((value) => labels.test(value)).length >= Math.min(2, cells.length);
-  }
-  function normalizeConversionTables(holder) {
-    const summary = { expanded: 0, inferredHeaders: 0, retained: 0 };
-    const tables = Array.from(holder.querySelectorAll('table')).filter((table) => !table.parentElement.closest('table'));
-    tables.forEach((table) => {
-      // Markdown cannot represent nested tables. Keep those intact and report it.
-      if (table.querySelector('table')) { summary.retained++; return; }
-      const rows = Array.from(table.rows);
-      if (!rows.length) return;
-      const grid = rows.map(() => []);
-      const groupEnds = [];
-      for (let r = rows.length - 1; r >= 0; r--) {
-        groupEnds[r] = r + 1 < rows.length && rows[r].parentNode === rows[r + 1].parentNode ? groupEnds[r + 1] : r + 1;
-      }
-      let slots = 0;
-      let merged = false;
-      for (let r = 0; r < rows.length; r++) {
-        let column = 0;
-        for (const cell of rows[r].cells) {
-          const width = cell.colSpan;
-          const height = cell.rowSpan === 0 ? groupEnds[r] - r : Math.min(cell.rowSpan, groupEnds[r] - r);
-          // Cap expansion for malformed or excessively large span attributes.
-          if (slots + width * height > 100000) { summary.retained++; return; }
-          while (Array.from({ length: width }, (_, offset) => grid[r][column + offset]).some(Boolean)) column++;
-          for (let dy = 0; dy < height; dy++) {
-            for (let dx = 0; dx < width; dx++) grid[r + dy][column + dx] = cell;
-          }
-          slots += width * height;
-          merged = merged || cell.rowSpan !== 1 || cell.colSpan !== 1;
-          column += width;
-        }
-      }
-      const columns = grid.reduce((width, row) => Math.max(width, row.length), 0);
-      if (!columns) return;
-      if (columns * rows.length > 100000) { summary.retained++; return; }
-      const hasHeader = isTableHeaderRow(rows[0]);
-      const doc = table.ownerDocument;
-      const normalized = doc.createElement('table');
-      const body = doc.createElement('tbody');
-      grid.forEach((cells, r) => {
-        const row = doc.createElement('tr');
-        for (let c = 0; c < columns; c++) {
-          const cell = doc.createElement(hasHeader && r === 0 ? 'th' : 'td');
-          // Repeating content in covered cells retains each row's business context.
-          if (cells[c]) cell.append(...Array.from(cells[c].childNodes, (child) => child.cloneNode(true)));
-          row.append(cell);
-        }
-        if (hasHeader && r === 0) {
-          const head = doc.createElement('thead'); head.append(row); normalized.append(head);
-        } else body.append(row);
-      });
-      normalized.append(body);
-      table.replaceWith(normalized);
-      if (merged) summary.expanded++;
-      if (hasHeader && rows[0].parentNode.nodeName !== 'THEAD' && !Array.from(rows[0].cells).every((cell) => cell.nodeName === 'TH')) summary.inferredHeaders++;
-    });
-    return summary;
-  }
-  function convertHTMLContent(source) {
-    const fragment = safeFragment(source);
-    // All intermediate elements live in an inert document, so pasted images
-    // cannot make network requests during conversion or DOM cloning.
-    const holder = document.implementation.createHTMLDocument('').createElement('div');
-    holder.append(fragment);
-    const hasTable = Boolean(holder.querySelector('table'));
-    const tables = normalizeConversionTables(holder);
-    return { markdown: turndown.turndown(holder), tables, hasTable };
-  }
   function inCodeContext(cm, checkIndent = true, cursor = cm.getCursor('from')) {
     const prefix = cm.getRange({ line: 0, ch: 0 }, cursor);
     let fence = null;
@@ -1373,38 +1269,6 @@
       toast('表格识别失败，将按原始文本粘贴。', true);
     }
   }
-  // The original GFM plugin fails on empty tables and leaves headerless tables
-  // as HTML. Spans are expanded before conversion; retain unsupported structures.
-  turndown.addRule('portableTables', {
-    filter: 'table',
-    replacement: (content, table) => {
-      const rows = Array.from(table.rows);
-      if (!rows.length || !rows.some((row) => row.cells.length)) return '';
-      const complex = table.querySelector('table') || Array.from(table.querySelectorAll('td,th')).some((cell) => cell.colSpan > 1 || cell.rowSpan > 1);
-      if (complex) return '\n\n' + table.outerHTML + '\n\n';
-      const width = Math.max(...rows.map((row) => row.cells.length));
-      const lines = rows.map((row) => {
-        const cells = Array.from(row.cells).map((cell) => turndown.turndown(cell).trim().replace(/\|/g, '\\|').replace(/\n+/g, '<br>'));
-        while (cells.length < width) cells.push('');
-        return '| ' + cells.join(' | ') + ' |';
-      });
-      const hasHeader = rows[0].parentNode.nodeName === 'THEAD' || Array.from(rows[0].cells).every((cell) => cell.nodeName === 'TH');
-      if (!hasHeader) lines.unshift('| ' + Array(width).fill(' ').join(' | ') + ' |');
-      lines.splice(1, 0, '| ' + Array(width).fill('---').join(' | ') + ' |');
-      return '\n\n' + lines.join('\n') + '\n\n';
-    }
-  });
-  turndown.addRule('safeFencedCode', {
-    filter: (node) => node.nodeName === 'PRE' && node.firstElementChild && node.firstElementChild.nodeName === 'CODE',
-    replacement: (content, node) => {
-      const code = node.firstElementChild;
-      const lang = (code.className.match(/language-([\w+-]+)/) || [])[1] || '';
-      const text = code.textContent.replace(/\n$/, '');
-      const maxRun = Math.max(0, ...(text.match(/`+/g) || []).map((run) => run.length));
-      const fence = '`'.repeat(Math.max(3, maxRun + 1));
-      return '\n\n' + fence + lang + '\n' + text + '\n' + fence + '\n\n';
-    }
-  });
   function convertHTML() {
     clearTimeout(convertTimer);
     const source = htmlInput.getValue();
@@ -1515,7 +1379,22 @@
     if (setup) setup();
   }
   function showHelp() {
-    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，新增目录时可选择线上云盘或本地存储。修改目录名称时可查看它的存储位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p><h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
+    const offline = location.protocol === 'file:';
+    const mcpUrl = offline ? 'http://127.0.0.1:8765/moye/mcp' : new URL('mcp', location.href).href;
+    const offlineNote = offline ? '<p>请先启动墨页账号服务，再添加上面的本机地址。云端 Agent 使用站点的 HTTPS 地址。</p>' : '<p>云端 Agent 使用可访问的 HTTPS 地址。直接在本机运行的客户端可使用回环地址。</p>';
+    const mcpGuide = `
+      <h3 id="help-mcp">MCP服务</h3>
+      <p>连接后，Agent 可在授权范围内执行以下操作。</p>
+      <ul aria-label="MCP 功能清单">
+        <li><strong>文档</strong>　按目录或名称查找文档，读取和创建 Markdown 文档，替换或追加正文。</li>
+        <li><strong>目录</strong>　查看和新建目录，新目录默认存放在云盘。</li>
+        <li><strong>个人资料</strong>　查看账号，并查看或修改真实名称、邮箱和手机号。</li>
+        <li><strong>格式转换</strong>　将 HTML 转成 Markdown。</li>
+      </ul>
+      <p>在支持远程 MCP 和 OAuth 的 Agent 中，选择 Streamable HTTP，并添加墨页连接地址 <code>${escapeHTML(mcpUrl)}</code>。在墨页登录界面确认授权。看到「授权成功」后，点击「返回客户端」完成连接。</p>
+      ${offlineNote}
+      <p>MCP 可操作云盘和已授权的服务器本地目录。浏览器选取的电脑本地目录仅当前设备可用。已登录用户可在头像菜单的「MCP 授权」中撤销连接。</p>`;
+    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，新增目录时可选择线上云盘或本地存储。修改目录名称时可查看它的存储位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p>' + mcpGuide + '<h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
   }
   function showFolderForm(id = null) {
     const folder = state.folders.find((item) => item.id === id);
@@ -1523,7 +1402,8 @@
     const fixedKey = destination ? destination.fixed ? destination.fixedKey : 'cloud' : 'browser';
     const canChoose = !folder && destination && !destination.fixed;
     const key = folder ? storageKey(folder) : fixedKey;
-    const localFolder = folder && key !== 'cloud' && key !== 'browser';
+    const serverFolder = key.startsWith('server:');
+    const localFolder = folder && key !== 'cloud' && key !== 'browser' && !serverFolder;
     const canRelocate = localFolder && !destination.fixed;
     const recorded = localFolder ? destination.path(key) : '';
     let handle = null;
@@ -1538,7 +1418,8 @@
       '<p id="folder-cloud-path"></p><div id="local-picker" hidden>' + deviceHint + picker + pathField + '</div></fieldset>' :
       '<div class="folder-storage"><strong>存储位置</strong><p class="folder-location">' + (key === 'cloud' ?
         icon('cloud') + '云盘目录' : localFolder ? icon('drive') + escapeHTML(recorded || destination.label(key) + '（尚未记录完整路径）') :
-        escapeHTML(storageDescription(key))) + '</p>' + (key !== 'cloud' && key !== 'browser' ? deviceHint : '') + (canRelocate ? picker +
+        escapeHTML(storageDescription(key))) + '</p>' + (localFolder ? deviceHint : serverFolder ?
+        '<p class="folder-device-note">可使用同一墨页账号在其他设备或通过已授权的 MCP 连接访问。</p>' : '') + (canRelocate ? picker +
         '<div id="local-path-fields"' + (recorded ? ' hidden' : '') + '>' + pathField + '</div>' +
         '<fieldset id="relocate-files" hidden><legend>是否将原目录的 Markdown 文档一并移入新目录？</legend>' +
         '<label><input type="radio" name="migration" value="move"> 一并移动</label>' +
@@ -1991,6 +1872,15 @@
   }
   function openWorkspace(target) {
     const loaded = loadState(target);
+    const url = new URL(location.href);
+    const requested = target && loaded.documents.find(doc => doc.id === url.searchParams.get('doc'));
+    if (requested) {
+      loaded.activeId = requested.id;
+      loaded.activeFolderId = requested.folderId;
+      loaded.collapsedFolderIds = loaded.collapsedFolderIds.filter(id => id !== requested.folderId);
+      url.searchParams.delete('doc');
+      history.replaceState(null, '', url);
+    }
     destination = target;
     state = loaded;
     dirty = false;

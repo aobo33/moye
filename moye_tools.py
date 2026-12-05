@@ -1,0 +1,183 @@
+"""The MCP tool surface for a single authorized 墨页 account."""
+import json
+import subprocess
+import time
+from contextlib import contextmanager
+from typing import Annotated, Literal
+from urllib.parse import urlencode
+
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import Field
+from starlette.concurrency import run_in_threadpool
+
+from moye_oauth import ADMIN_PASSWORD, CONVERT, PROFILE_READ, PROFILE_WRITE, WORKSPACE_READ, WORKSPACE_WRITE
+from moye_storage import normalized
+
+PAGE_SIZE = Annotated[int, Field(ge=1, le=100)]
+OFFSET = Annotated[int, Field(ge=0)]
+READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+CREATE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+UPDATE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+CODES = {400: 'INVALID_INPUT', 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND',
+         409: 'CONFLICT', 413: 'TOO_LARGE', 503: 'UNAVAILABLE'}
+
+
+def build_tools(core, oauth, storage):
+    mcp = MCPServer('moye', title='墨页文档', version='1.5.0', website_url=oauth.base + '/',
+                    instructions='操作当前墨页账号的云盘和已授权的服务器本地目录。电脑浏览器绑定的本地目录不在此服务中。',
+                    token_verifier=oauth, auth=AuthSettings(issuer_url=oauth.base, resource_server_url=oauth.resource,
+                                                          validate_token_resource=True))
+
+    @contextmanager
+    def access(scope):
+        try:
+            with core.LOCK, core.database() as db, db:
+                user = oauth.require_user(db, get_access_token(), scope)
+                yield db, user
+        except core.Problem as error:
+            raise ToolError(f'{CODES.get(error.code, "FAILED")}：{error.message}') from None
+        except (OSError, UnicodeError, ValueError):
+            raise ToolError('UNAVAILABLE：墨页存储暂时不可读写。') from None
+
+    def document_url(doc_id):
+        return oauth.base + '/?' + urlencode({'doc': doc_id})
+
+    def results(db, user, folder_id, name, unavailable=None):
+        query = normalized(name.strip()) if name else ''
+        ordered = [storage.describe(doc, folder_name, key) for key, _, doc, folder_name in
+                   storage.entries(db, user, folder_id, unavailable) if query in normalized(doc['title'])]
+        return sorted(ordered, key=lambda entry: (normalized(entry['folder_name']), normalized(entry['title']), entry['id']))
+
+    def locate(db, user, document_id, title, folder, folder_id):
+        selected = storage.resolve_folder(db, user, folder, folder_id)['id'] if (folder or folder_id) else None
+        candidates = storage.document(db, user, document_id, title, selected)
+        core.require(candidates, 404, '找不到指定文档。')
+        if len(candidates) > 1:
+            choices = [storage.describe(doc, folder_name, key) for key, _, doc, folder_name in candidates[:20]]
+            raise ToolError('AMBIGUOUS_DOCUMENT：请提供文档 ID。' + json.dumps(choices, ensure_ascii=False))
+        return candidates[0]
+
+    def read_document(db, user, document_id, title, folder, folder_id):
+        key, _, doc, folder_name = locate(db, user, document_id, title, folder, folder_id)
+        return dict(storage.describe(doc, folder_name, key), content=doc['content'], version=storage.version(doc),
+                    url=document_url(doc['id']))
+
+    @mcp.tool(annotations=READ)
+    def list_folders() -> dict:
+        """查询当前账号可供 MCP 使用的目录及服务器本地根目录别名。"""
+        with access(WORKSPACE_READ) as (db, user):
+            folders = sorted(storage.folders(db, user), key=lambda folder: normalized(folder['name']))
+            return {'folders': folders, 'server_roots': storage.root_aliases(user)}
+
+    @mcp.tool(annotations=CREATE)
+    def create_folder(name: str, storage_type: Literal['cloud', 'server-local'] = 'cloud',
+                      root: str | None = None) -> dict:
+        """新增云盘目录，或在指定授权根目录下新增服务器本地目录。"""
+        with access(WORKSPACE_WRITE) as (db, user):
+            return storage.create_folder(db, user, name, storage_type, root)
+
+    @mcp.tool(annotations=READ)
+    def list_documents(folder: str | None = None, folder_id: str | None = None,
+                       title: str | None = None, limit: PAGE_SIZE = 50, offset: OFFSET = 0) -> dict:
+        """可选按目录名称或 ID 筛选，再按文档名称搜索。"""
+        with access(WORKSPACE_READ) as (db, user):
+            selected = storage.resolve_folder(db, user, folder, folder_id)['id'] if (folder or folder_id) else None
+            unavailable = []
+            docs = results(db, user, selected, title, unavailable)
+            after = offset + limit
+            return {'documents': docs[offset:after], 'next_offset': after if after < len(docs) else None,
+                    'unavailable_folders': unavailable}
+
+    @mcp.tool(annotations=READ)
+    def get_document(document_id: str | None = None, title: str | None = None,
+                     folder: str | None = None, folder_id: str | None = None) -> dict:
+        """使用文档 ID，或使用文档名称和可选目录，读取 Markdown 和当前版本。"""
+        with access(WORKSPACE_READ) as (db, user):
+            return read_document(db, user, document_id, title, folder, folder_id)
+
+    @mcp.tool(annotations=CREATE)
+    def create_document(title: str, folder: str | None = None, folder_id: str | None = None,
+                        content: str = '') -> dict:
+        """在指定目录创建 Markdown 文档，目录未指定时使用默认目录。"""
+        with access(WORKSPACE_WRITE) as (db, user):
+            selected = storage.resolve_folder(db, user, folder, folder_id)
+            return storage.create_document(db, user, selected, title, content)
+
+    @mcp.tool(annotations=UPDATE)
+    def update_document(content: str, version: str, document_id: str | None = None, title: str | None = None,
+                        folder: str | None = None, folder_id: str | None = None,
+                        mode: Literal['replace', 'append'] = 'replace') -> dict:
+        """更新现有文档。使用 get_document 返回的版本。追加按原文写入，换行由调用者提供。"""
+        with access(WORKSPACE_WRITE) as (db, user):
+            key, snapshot, doc, folder_name = locate(db, user, document_id, title, folder, folder_id)
+            core.require(version == storage.version(doc), 409, '文档版本已变更，请重新读取再修改。')
+            updated = doc['content'] + content if mode == 'append' else content
+            storage.document_size(updated)
+            doc.update(content=updated, updatedAt=int(time.time() * 1000))
+            result = dict(storage.describe(doc, folder_name, key), version=storage.version(doc))
+            storage.save(db, user, key, snapshot)
+            return result
+
+    @mcp.tool(annotations=READ)
+    def get_profile() -> dict:
+        """查看当前授权账号的账号名、真实名称、邮箱、手机号。"""
+        with access(PROFILE_READ) as (_, user):
+            return {key: user[key] for key in ('account', 'name', 'email', 'phone')}
+
+    @mcp.tool(annotations=UPDATE)
+    def update_profile(name: str | None = None, email: str | None = None, phone: str | None = None) -> dict:
+        """修改自己的真实名称、邮箱或手机号。未传入的字段不更改。"""
+        fields = {key: value for key, value in {'name': name, 'email': email, 'phone': phone}.items() if value is not None}
+        with access(PROFILE_WRITE) as (db, user):
+            core.require(fields, 400, '请输入要修改的资料。')
+            profile = core.update_profile(db, user, fields)
+            return {key: profile[key] for key in ('account', 'name', 'email', 'phone')}
+
+    @mcp.tool(annotations=UPDATE)
+    def admin_reset_password(account: str, new_password: str) -> dict:
+        """系统管理员直接重置指定账号的密码。需要额外改密授权，旧会话及 MCP 授权会失效。"""
+        with access(ADMIN_PASSWORD) as (db, user):
+            core.require(user['admin'], 403, '仅系统管理员可以重置密码。')
+            target = db.execute('SELECT id,account FROM users WHERE account=?', (account.strip(),)).fetchone()
+            core.require(target, 404, '找不到指定账号。')
+            core.set_password_hash(db, target['id'], core.new_password(new_password))
+            return {'account': target['account'], 'updated': True}
+
+    def convert_html(html):
+        try:
+            reply = subprocess.run(['node', '--max-old-space-size=256', str(core.ROOT / 'scripts' / 'convert-html.cjs')],
+                                   input=json.dumps({'html': html}), text=True, encoding='utf-8',
+                                   capture_output=True, cwd=core.ROOT, timeout=12, check=True)
+            return json.loads(reply.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            raise ToolError('CONVERSION_FAILED：转换失败，请检查 HTML 内容或将内容分段后重试。') from None
+
+    @mcp.tool(annotations=READ)
+    async def html_to_markdown(html: str) -> dict:
+        """离线转换 HTML 字符串，返回 Markdown 和表格处理提示。"""
+        with access(CONVERT):
+            core.require(len(html.encode()) <= 2 * 1024 * 1024, 413, '转换的 HTML 最多 2 MiB。')
+        return await run_in_threadpool(convert_html, html)
+
+    @mcp.tool(annotations=READ)
+    def search(query: str) -> CallToolResult:
+        """按名称检索墨页文档并返回可引用的链接。"""
+        with access(WORKSPACE_READ) as (db, user):
+            items = results(db, user, None, query, [])[:30]
+            payload = {'results': [{'id': doc['id'], 'title': doc['title'], 'url': document_url(doc['id'])}
+                                   for doc in items]}
+            return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
+
+    @mcp.tool(annotations=READ)
+    def fetch(id: str) -> CallToolResult:
+        """使用检索结果中的 ID 读取一篇 Markdown 文档。"""
+        with access(WORKSPACE_READ) as (db, user):
+            doc = read_document(db, user, id, None, None, None)
+            payload = {'id': doc['id'], 'title': doc['title'], 'text': doc['content'], 'url': doc['url']}
+            return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
+
+    return mcp

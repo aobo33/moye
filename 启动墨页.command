@@ -8,7 +8,7 @@ if moye_ready; then
   open "$moye_url"
   exit
 fi
-python3 server.py <&0 &
+node scripts/start-moye.cjs <&0 &
 moye_pid=$!
 trap 'kill "$moye_pid" 2>/dev/null' EXIT
 trap 'exit' INT TERM
