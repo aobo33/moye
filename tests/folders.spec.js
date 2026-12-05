@@ -62,7 +62,7 @@ test('directory creation validates names and the default directory can be rename
   await page.locator('#save-folder').click();
   await expect(page.locator('#folder-error')).toContainText('同名目录');
   await page.locator('#cancel-folder').click();
-  await page.getByRole('button', { name: '重命名目录：默认目录', exact: true }).click();
+  await page.getByRole('button', { name: '修改目录：默认目录', exact: true }).click();
   await page.locator('#folder-name').fill('  工作笔记  ');
   await page.locator('#save-folder').click();
   await expect(page.locator('#document-folder')).toHaveText('工作笔记');
@@ -70,13 +70,13 @@ test('directory creation validates names and the default directory can be rename
   await addFolder(page, '个人笔记');
   await expect(page.locator('#editor-view')).toHaveClass(/no-document/);
   await expect(page.locator('#empty-folder-description')).toContainText('个人笔记');
-  await page.getByRole('button', { name: '重命名目录：个人笔记', exact: true }).click();
+  await page.getByRole('button', { name: '修改目录：个人笔记', exact: true }).click();
   await page.locator('#folder-name').fill('工作笔记');
   await page.locator('#save-folder').click();
   await expect(page.locator('#folder-error')).toContainText('同名目录');
   await page.locator('#cancel-folder').click();
   await page.reload();
-  await expect(page.locator('.folder-name')).toHaveText(['工作笔记', '个人笔记']);
+  await expect(page.locator('.folder-name')).toHaveText(['个人笔记', '工作笔记']);
   await expect(page.locator('#empty-folder-description')).toContainText('个人笔记');
 });
 

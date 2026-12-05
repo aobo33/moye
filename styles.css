@@ -194,3 +194,18 @@ body.dark{--bg:#1b221f;--surface:#222c26;--side:#1f2922;--line:#354236;--text:#d
 #context-toolbar :is(sup,sub){font-size:9px;align-self:flex-start;margin-top:3px}
 #context-toolbar sub{align-self:flex-end;margin:0 0 3px}
 #context-toolbar .icon{width:15px;height:15px}
+
+.folder-storage{margin:16px 0 4px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--soft);min-width:0}
+.folder-storage legend,.folder-storage strong{font-size:13px;font-weight:600}
+.folder-storage label{display:inline-flex;align-items:center;gap:5px;margin-right:18px;cursor:pointer}
+.folder-storage input{accent-color:var(--green)}
+.folder-storage p,.folder-storage #local-picker{margin:6px 0 0;color:var(--code);font-size:13px;overflow-wrap:anywhere}
+
+.folder-location{display:flex;align-items:center;gap:7px;word-break:break-word}
+.folder-location .icon{flex:none;color:var(--green)}
+.folder-storage .dialog-label{display:block;margin:10px 0 4px;cursor:default}
+#relocate-files{margin:12px 0 0;padding:8px;border:1px solid var(--line);border-radius:6px}
+
+.folder-unreadable .folder-open>.icon:nth-child(2),.folder-unreadable .folder-empty-note{color:var(--folder-warning,#aa5927)}
+.dark .folder-unreadable{--folder-warning:#efaa79}
+.folder-storage .folder-device-note{margin:7px 0 10px;color:var(--muted)}

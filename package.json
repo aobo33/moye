@@ -1,12 +1,12 @@
 {
   "name": "moye-markdown-editor",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "支持账号、云盘和本地目录的 Markdown 编辑器与 HTML 双向转换工具",
   "scripts": {
     "start": "python3 server.py",
     "sync-styles": "node scripts/sync-export-style.mjs",
-    "check": "node --check app.js && node --check assets/list-markers.js && node --check account.js && node --check directory.js && node scripts/sync-export-style.mjs --check",
+    "check": "node --check app.js && node --check assets/list-markers.js && node --check assets/list-editing.js && node --check account.js && node --check directory.js && node --check assets/folder-storage.js && node scripts/sync-export-style.mjs --check",
     "test": "playwright test"
   },
   "devDependencies": {

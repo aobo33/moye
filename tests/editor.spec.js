@@ -462,14 +462,14 @@ test('heading selector and list buttons insert the requested Markdown', async ({
     expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe('#'.repeat(level) + ' 编辑标题');
     await expect(page.locator('#markdown-preview h' + level)).toHaveText('编辑标题');
   }
-  for (const [action, tag, template] of [
-    ['插入无序列表','ul','- Item 1\n    + Item 1.1\n- Item 2'],
-    ['插入有序列表','ol','1. Item 1\n    1. Item 1.1\n2. Item 2']
-  ]) {
+  for (const [action, tag, marker] of [['插入无序列表','ul','- '], ['插入有序列表','ol','1. ']]) {
     await setMarkdown(page, '');
     await page.getByRole('button',{name:action,exact:true}).click();
-    expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe(template);
-    await expect(page.locator('#markdown-preview '+tag+' '+tag+' li')).toHaveText('Item 1.1');
+    expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe(marker);
+    await page.keyboard.insertText('新条目');
+    await expect(page.locator('#markdown-preview '+tag+' li')).toHaveText('新条目');
+    await page.getByRole('button',{name:action,exact:true}).click();
+    expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe('新条目');
   }
 });
 
@@ -536,7 +536,7 @@ test('accordion toolbar inserts the three-section template at the cursor', async
   await setMarkdown(page, '前文后文');
   const cm = page.locator('#markdown-editor .CodeMirror');
   await cm.evaluate(el => el.CodeMirror.setCursor({line:0, ch:2}));
-  await page.locator('.alignment-picker + button[aria-label="插入手风琴"]').click();
+  await page.locator('.alignment-picker + [aria-label="减少缩进"] + [aria-label="增加缩进"] + button[aria-label="插入手风琴"]').click();
   expect(await cm.evaluate(el => el.CodeMirror.getValue())).toBe('前文\n\n+++ 点击展开更多\n内容\n++- 默认展开\n内容\n++ 默认收起\n内容\n+++\n\n后文');
   await expect(page.locator('#markdown-preview > p')).toHaveText(['前文','后文']);
   expect(await page.locator('#markdown-preview details').evaluateAll(items => items.map(item => item.open))).toEqual([false,true,false]);
@@ -859,4 +859,115 @@ test('blank line and selected text expose contextual editing actions', async ({p
   await expect(toolbar).toBeVisible();
   await page.keyboard.insertText('输入');
   await expect(toolbar).toBeHidden();
+});
+
+async function selectMarkdown(page, fromLine, fromCh, toLine = fromLine, toCh = fromCh) {
+  await page.locator('#markdown-editor .CodeMirror').evaluate((node, [a,b,c,d]) => {
+    node.CodeMirror.setSelection({line:a,ch:b}, {line:c,ch:d});
+    node.CodeMirror.focus();
+  }, [fromLine,fromCh,toLine,toCh]);
+}
+function markdownValue(page) {
+  return page.locator('#markdown-editor .CodeMirror').evaluate(node => node.CodeMirror.getValue());
+}
+
+test('indent moves each selected subtree once, including continuation lines, and renumbers siblings', async ({page}) => {
+  await open(page);
+  const original = '1. 甲\n2. 乙\n   续行\n   + 子项\n3. 丙';
+  await setMarkdown(page, original);
+  await selectMarkdown(page, 1, 0, 4, 0);
+  await page.keyboard.press('Tab');
+  expect(await markdownValue(page)).toBe('1. 甲\n  a. 乙\n     续行\n    * 子项\n2. 丙');
+  const preview = page.locator('#markdown-preview');
+  await expect(preview.locator('ol > li > ol > li > ul')).toHaveAttribute('data-list-style','square');
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  expect(await markdownValue(page)).toBe(original);
+  await selectMarkdown(page, 1, 3);
+  await page.getByRole('button',{name:'增加缩进',exact:true}).click();
+  await page.getByRole('button',{name:'减少缩进',exact:true}).click();
+  expect(await markdownValue(page)).toBe('1. 甲\n2. 乙\n   续行\n  + 子项\n3. 丙');
+  await selectMarkdown(page,0,2);
+  await page.getByRole('button',{name:'减少缩进',exact:true}).click();
+  expect((await markdownValue(page)).split('\n')[0]).toBe('1. 甲');
+});
+
+test('list buttons toggle each selected line and leave a boundary line and fenced examples alone', async ({page}) => {
+  await open(page);
+  await setMarkdown(page,'正文\n- 无序\n1. 有序\n保留\n```md\n1. 示例\n```');
+  await selectMarkdown(page,0,1,3,0);
+  await page.locator('[data-format=ordered]').click();
+  expect(await markdownValue(page)).toBe('1. 正文\n2. 无序\n有序\n保留\n```md\n1. 示例\n```');
+  await selectMarkdown(page,0,0,3,0);
+  await page.locator('[data-format=list]').click();
+  expect((await markdownValue(page)).split('\n').slice(0,4)).toEqual(['- 正文','- 无序','- 有序','保留']);
+  await selectMarkdown(page,0,0,6,3);
+  await page.locator('[data-format=list]').click();
+  expect(await markdownValue(page)).toBe('正文\n无序\n有序\n- 保留\n```md\n1. 示例\n```');
+});
+
+test('six nested list levels cycle styles and Roman and alphabetic Enter use sibling context', async ({page}) => {
+  await open(page);
+  const preview = page.locator('#markdown-preview');
+  for (const [action,styles] of [['ordered',['decimal','lower-alpha','lower-roman']],['list',['disc','circle','square']]]) {
+    await setMarkdown(page,'甲\n乙\n丙\n丁\n戊\n己');
+    await selectMarkdown(page,0,0,5,1);
+    await page.locator('[data-format='+action+']').click();
+    for (let index = 1; index < 6; index++) {
+      await selectMarkdown(page,index,0,5,99);
+      await page.keyboard.press('Tab');
+    }
+    const nested = preview.locator('[data-list-style]');
+    await expect(nested).toHaveCount(6);
+    await expect.poll(() => nested.evaluateAll(nodes => nodes.map(node => node.dataset.listStyle))).toEqual([...styles,...styles]);
+    await expect(preview.locator('li li li li li li')).toHaveText('己');
+    await selectMarkdown(page,5,99);
+    await page.keyboard.press('Enter');
+    expect((await markdownValue(page)).split('\n').pop()).toBe('          '+(action === 'ordered' ? 'ii. ' : '* '));
+  }
+  await setMarkdown(page,'1. 甲\n2. 乙');
+  await selectMarkdown(page,0,99);
+  await page.keyboard.press('Enter');
+  expect(await markdownValue(page)).toBe('1. 甲\n2. \n3. 乙');
+  await setMarkdown(page,'1. 顶层\n  h. 甲\n  i. 乙');
+  await selectMarkdown(page,2,99);
+  await page.keyboard.press('Enter');
+  expect((await markdownValue(page)).split('\n').pop()).toBe('  j. ');
+});
+
+test('detached list items and paragraph indent survive Markdown and HTML export; delete respects the selection', async ({page}) => {
+  await open(page);
+  await setMarkdown(page,'1. 唯一\n\n普通文字');
+  await selectMarkdown(page,0,4);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const preview = page.locator('#markdown-preview');
+  await expect(preview.locator('ol')).toHaveAttribute('data-list-style','lower-roman');
+  await expect(preview.locator('li')).toHaveCount(1);
+  await selectMarkdown(page,2,2);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const source = await markdownValue(page);
+  const para = preview.locator('p[data-moye-indent]');
+  await expect(para).toHaveText('普通文字');
+  await expect(para).toHaveAttribute('data-moye-indent','2');
+  const md = await downloadedText(page, () => page.locator('#save-markdown').click());
+  expect(md.text).toBe(source);
+  await page.locator('#file-input').setInputFiles({name:'缩进验证.md',mimeType:'text/markdown',buffer:Buffer.from(md.text)});
+  await expect(page.locator('#document-title')).toHaveValue('缩进验证');
+  await expect(para).toHaveAttribute('data-moye-indent','2');
+  await selectMarkdown(page,2,4);
+  await page.keyboard.press('Backspace');
+  expect((await markdownValue(page)).split('\n')[2]).toBe('　普通文字');
+  await page.keyboard.press('Delete');
+  expect((await markdownValue(page)).split('\n')[2]).toBe('普通文字');
+  await page.keyboard.press('Delete');
+  expect((await markdownValue(page)).split('\n')[2]).toBe('普通字');
+  await selectMarkdown(page,2,1,2,2);
+  await page.keyboard.press('Backspace');
+  expect((await markdownValue(page)).split('\n')[2]).toBe('普字');
+  await setMarkdown(page,md.text);
+  const html = await downloadedText(page, () => page.locator('#export-html').click());
+  await page.setContent(html.text);
+  await expect(page.locator('main ol li')).toHaveCSS('list-style-type','lower-roman');
+  expect(await page.locator('main p[data-moye-indent]').evaluate(node => node.style.marginInlineStart)).toBe('2em');
 });

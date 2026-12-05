@@ -18,6 +18,9 @@
     moon: '<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
     folder: '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3"/>',
+    cloud: '<path d="M6 18a5 5 0 0 1-.6-10A7 7 0 0 1 18.8 9a4.5 4.5 0 0 1-.3 9Z"/>',
+    'drive-error': '<path d="m5 4-3 11v4h12M3 14h11M7 17h1m-3-13h12l2 6"/><circle cx="18" cy="16" r="5"/><path d="M18 13.5v3m0 2h.01"/>',
+    drive: '<path d="m5 5-3 10v4h20v-4L19 5zM2 14h20m-5 3h2"/>',
     'folder-plus': '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3M12 11v6m-3-3h6"/>',
     'folder-move': '<path d="M3 6h7l2 3h9v11H3zM3 6V4h6l2 2h8v3M8 14h8m-3-3 3 3-3 3"/>',
     chevron: '<path d="m9 5 7 7-7 7"/>',
@@ -28,6 +31,8 @@
     redo: '<path d="m16 5 5 5-5 5m5-5H10a6 6 0 0 0 0 12" transform="translate(0 -2)"/>',
     quote: '<path d="M4 6h6v7H5c0 3 2 4 4 5M14 6h6v7h-5c0 3 2 4 4 5"/>',
     list: '<path d="M9 6h12M9 12h12M9 18h12M3 6h.01M3 12h.01M3 18h.01"/>',
+    outdent: '<path d="M4 5h16M11 10h9M11 14h9M4 19h16M7 9l-3 3 3 3"/>',
+    indent: '<path d="M4 5h16M11 10h9M11 14h9M4 19h16M4 9l3 3-3 3"/>',
     ordered: '<path d="M10 6h11M10 12h11M10 18h11M3 3h1v6M3 9h3M3 14c3-3 4 1 1 3l-1 2h3"/>',
     align: '<path d="M3 5h18M3 10h11M3 15h18M3 20h11"/>',
     timeline: '<path d="M6 2v3m0 5v4m0 5v3M12 7h9m-9 10h7"/><circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/>',
@@ -89,6 +94,20 @@
   function newRecord(title, content, folderId = DEFAULT_FOLDER_ID) { return { id: uid(), title, content, folderId, updatedAt: Date.now() }; }
   function activeDoc() { return state.documents.find((doc) => doc.id === state.activeId); }
   function activeFolder() { return state.folders.find((folder) => folder.id === state.activeFolderId); }
+  const folderOrder = new Intl.Collator('zh-CN', {numeric:true});
+  function sortedFolders() { return [...state.folders].sort((a,b) => folderOrder.compare(a.name,b.name)); }
+  function storageKey(folder) { return folder?.storage || (destination ? 'cloud' : 'browser'); }
+  const localDeviceNote = '本地目录仅适合当前设备使用，跨设备无法读取';
+  function unreadable(folder) { return Boolean(destination?.unavailable(folder)); }
+  function folderIcon(folder) {
+    if (unreadable(folder)) return 'drive-error';
+    const key = storageKey(folder);
+    return key === 'cloud' ? 'cloud' : key === 'browser' ? 'folder' : 'drive';
+  }
+  function storageDescription(key) {
+    if (key === 'browser') return '当前浏览器';
+    return (key === 'cloud' ? '线上云盘目录 ' : '本地存储目录 ') + destination.label(key);
+  }
   function folderDocuments(id) { return state.documents.filter((doc) => doc.folderId === id); }
   function expandFolder(id) { state.collapsedFolderIds = state.collapsedFolderIds.filter((item) => item !== id); }
   function escapeHTML(value) { return String(value).replace(/[&<>"']/g, (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s])); }
@@ -148,10 +167,12 @@
         lastWritten = serialized;
       }
       dirty = false;
-      setSaveStatus(destination.mode === 'cloud' ? '已保存到线上云盘' : '已保存到本地目录');
-      $('#retry-save').hidden = true;
+      if (unreadable(activeFolder())) setSaveStatus('本地目录读取失败', true);
+      else setSaveStatus(storageKey(activeFolder()) === 'cloud' ? '已保存到线上云盘' : '已保存到本地目录');
+      $('#retry-save').hidden = !unreadable(activeFolder());
     };
     writing = save().catch(error => {
+      if (error.folderReadFailure) updateDocumentList();
       dirty = true;
       setSaveStatus(error.message, true);
       $('#retry-save').hidden = false;
@@ -194,10 +215,12 @@
   function updateDocumentList() {
     const list = $('#document-list');
     list.replaceChildren();
-    state.folders.forEach((folder) => {
+    sortedFolders().forEach((folder) => {
       const section = document.createElement('section');
       section.className = 'folder-section';
       section.dataset.folderId = folder.id;
+      const failed = unreadable(folder);
+      section.classList.toggle('folder-unreadable', failed);
       const header = document.createElement('div');
       header.className = 'folder-row' + (folder.id === state.activeFolderId ? ' selected' : '');
       const collapsed = state.collapsedFolderIds.includes(folder.id);
@@ -205,12 +228,15 @@
       open.className = 'folder-open';
       open.setAttribute('aria-label', '打开目录：' + folder.name);
       open.setAttribute('aria-expanded', String(!collapsed));
-      open.title = folder.name;
-      open.innerHTML = icon('chevron') + icon('folder') + '<span class="folder-name"></span><span class="folder-count"></span>';
+      const description = failed ? '本地目录读取失败' : storageDescription(storageKey(folder));
+      open.setAttribute('aria-description', description);
+      open.title = folder.name + ' · ' + description;
+      open.innerHTML = icon('chevron') + icon(folderIcon(folder)) + '<span class="folder-name"></span><span class="folder-count"></span>';
       open.querySelector('.folder-name').textContent = folder.name;
       const documents = folderDocuments(folder.id);
-      open.querySelector('.folder-count').textContent = documents.length;
+      open.querySelector('.folder-count').textContent = failed ? '' : documents.length;
       open.addEventListener('click', () => {
+        checkFolderRead(folder);
         if (folder.id === state.activeFolderId) {
           if (collapsed) expandFolder(folder.id);
           else state.collapsedFolderIds.push(folder.id);
@@ -219,19 +245,20 @@
       });
       const rename = document.createElement('button');
       rename.className = 'folder-action icon-button';
-      rename.setAttribute('aria-label', '重命名目录：' + folder.name);
-      rename.title = '重命名目录'; rename.innerHTML = icon('edit');
+      rename.setAttribute('aria-label', '修改目录：' + folder.name);
+      rename.title = '修改目录'; rename.innerHTML = icon('edit');
       rename.addEventListener('click', () => showFolderForm(folder.id));
       const remove = document.createElement('button');
       remove.className = 'folder-action folder-delete icon-button';
       remove.setAttribute('aria-label', '删除目录：' + folder.name);
       remove.title = '删除目录'; remove.innerHTML = icon('trash');
       remove.addEventListener('click', () => confirmDeleteFolder(folder.id));
+      rename.disabled = remove.disabled = failed;
       header.append(open, rename, remove);
       const children = document.createElement('div');
       children.className = 'folder-documents'; children.hidden = collapsed;
       documents.forEach((doc) => children.append(documentRow(doc)));
-      if (!documents.length) { const empty = document.createElement('p'); empty.className = 'folder-empty-note'; empty.textContent = '暂无文档'; children.append(empty); }
+      if (!documents.length) { const empty = document.createElement('p'); empty.className = 'folder-empty-note'; empty.textContent = failed ? '读取失败' : '暂无文档'; children.append(empty); }
       section.append(header, children); list.append(section);
     });
     if (!state.folders.length) {
@@ -268,11 +295,26 @@
   function updateDocumentLocation() {
     const doc = activeDoc();
     const folder = state.folders.find((item) => item.id === (doc ? doc.folderId : state.activeFolderId));
+    const failed = unreadable(folder);
+    for (const id of ['#new-document','#sidebar-new','#empty-new-document','#open-file']) $(id).disabled = failed;
+    $('#retry-local-folder').hidden = !failed || !destination.canRetry(folder);
+    $('#retry-save').textContent = failed ? '重新读取目录' : '重试保存';
+    if (doc && failed) $('#retry-save').hidden = false;
+    $('.empty-folder-icon').innerHTML = icon(failed ? 'drive-error' : 'folder');
+    if (markdownOutput) updateConverterActions();
+    $('#storage-footnote').textContent = failed ? '本地目录读取失败' : folder ? '自动保存至' + storageDescription(storageKey(folder)) : '新增目录时可查看存储位置';
     $('#document-folder').textContent = folder ? folder.name : '';
     $('#document-folder').title = folder ? '所在目录：' + folder.name : '';
     $('#editor-view').classList.toggle('no-document', !doc);
-    $('#empty-folder-title').textContent = folder ? '这个目录还没有文档' : '从一个目录开始';
-    $('#empty-folder-description').textContent = folder ? '在「' + folder.name + '」中新建文档，或将其它文档移入此目录。' : '点击左侧「新增目录」，开始整理你的文字。';
+    $('#empty-folder-title').textContent = failed ? '本地目录读取失败' : folder ? '这个目录还没有文档' : '从一个目录开始';
+    $('#empty-folder-description').textContent = failed ? folder.name + ' · ' + destination.failure(folder) : folder ? '在「' + folder.name + '」中新建文档，或将其它文档移入此目录。' : '点击左侧「新增目录」，开始整理你的文字。';
+  }
+  async function checkFolderRead(folder) {
+    const library = destination;
+    if (library && await library.checkRead(folder) && destination === library) {
+      updateDocumentList();
+      if (unreadable(activeFolder())) setSaveStatus('本地目录读取失败',true);
+    }
   }
   function selectFolder(id) {
     if (!state.folders.some((folder) => folder.id === id)) return;
@@ -319,13 +361,19 @@
       while (state.documents.some((doc) => doc.title === title)) title = '未命名文档 ' + (++n);
     }
     if (!activeFolder()) {
-      if (!state.folders.length) state.folders.push({ id: DEFAULT_FOLDER_ID, name: '默认目录' });
+      if (!state.folders.length) {
+        if (destination?.fixed && !destination.label(destination.fixedKey)) return toast('请重新打开并授权原本地目录。', true);
+        state.folders.push(destination ? destination.newFolder(destination.fixed ? destination.fixedKey : 'cloud','默认目录', DEFAULT_FOLDER_ID) :
+          {id:DEFAULT_FOLDER_ID, name:'默认目录', storage:'browser'});
+      }
       state.activeFolderId = state.folders[0].id;
     }
+    if (unreadable(activeFolder())) { toast('本地目录读取失败，无法添加文档。',true); return; }
     const doc = newRecord(title, content, state.activeFolderId);
     state.documents.unshift(doc);
     selectDocument(doc.id);
     editor.cm.focus();
+    return doc;
   }
   function renameDocument() {
     if (!activeDoc()) return;
@@ -409,7 +457,10 @@
       'Cmd-F': 'find', 'Ctrl-F': 'find',
       'Shift-Cmd-F': 'replace', 'Shift-Ctrl-F': 'replace',
       'Cmd-S': saveMarkdown, 'Ctrl-S': saveMarkdown,
-      Enter: continueList, Tab: (cm) => cm.execCommand('insertSoftTab')
+      Enter: continueList,
+      Tab: cm => MoyeListEditing.tab(cm),
+      Backspace: cm => MoyeListEditing.deleteKey(cm),
+      Delete: cm => MoyeListEditing.deleteKey(cm)
     };
     editor.cm.setOption('extraKeys', keys);
     bindContextToolbar(editor.cm);
@@ -431,42 +482,21 @@
     if (cm.getOption('readOnly')) return CodeMirror.Pass;
     const cursor = cm.getCursor();
     const line = cm.getLine(cursor.line);
-    const indent = /^[ \t]*/.exec(line)[0];
-    if (cm.somethingSelected() || cm.listSelections().length !== 1 ||
-        !MoyeListMarkers.hasMarker(line)) {
+    if (cm.somethingSelected() || cm.listSelections().length !== 1 || !MoyeListMarkers.hasMarker(line)) {
       return cm.execCommand('newlineAndIndent');
     }
-
-    // Resolve ambiguous markers (H, I, J) and repeated source numbers (1, 1, 1)
-    // from preceding siblings. Deeper items belong to the previous sibling.
-    const siblings = [];
-    let nested = false;
-    for (let i = cursor.line - 1; i >= 0; i--) {
-      const previous = cm.getLine(i);
-      const width = /^[ \t]*/.exec(previous)[0].length;
-      if (!previous.trim()) break;
-      if (width < indent.length) { nested = Boolean(MoyeListMarkers.read(previous)); break; }
-      if (width > indent.length) continue;
-      if (!MoyeListMarkers.hasMarker(previous)) break;
-      siblings.push(previous);
-    }
-    if (inCodeContext(cm, !nested, {line:cursor.line, ch:indent.length + 1})) return cm.execCommand('newlineAndIndent');
-    let last;
-    for (const previous of siblings.reverse()) {
-      const item = MoyeListMarkers.read(previous, last?.style);
-      if (item && item.style === last?.style) item.value = Math.max(item.value, last.value + 1);
-      last = item;
-    }
-    const item = MoyeListMarkers.read(line, last?.style);
+    const item = MoyeListEditing.itemAt(cm, cursor.line);
     if (!item || cursor.ch < item.length) return cm.execCommand('newlineAndIndent');
-    if (item.style === last?.style) item.value = Math.max(item.value, last.value + 1);
     const body = line.slice(item.length);
     const task = /^\[[ xX]\](?:[ \t]+|$)/.exec(body);
     if (!(task ? body.slice(task[0].length) : body).trim()) {
       cm.replaceRange('', {line:cursor.line, ch:0}, {line:cursor.line, ch:line.length}, '+input');
       return;
     }
-    cm.replaceSelection('\n' + indent + MoyeListMarkers.next(item) + item.space + (task ? '[ ] ' : ''), 'end', '+input');
+    cm.operation(() => {
+      cm.replaceSelection('\n' + item.indent + MoyeListMarkers.next(item) + item.space + (task ? '[ ] ' : ''), 'end', '+input');
+      if (item.ordered) MoyeListEditing.numberFollowingSiblings(cm, cursor.line + 1);
+    });
   }
 
   function bindContextToolbar(cm) {
@@ -670,6 +700,7 @@
     return {state, date:date?.[1] || '', title:lexer.inlineTokens(date ? title.slice(date[0].length) : title), tokens:lexer.blockTokens(body, [])};
   }
 
+  let nestedListDepth = 0;
   marked.use({extensions: [{
     name: 'moyeAccordion',
     level: 'block',
@@ -762,41 +793,75 @@
       return '<div class="moye-tabs' + (token.alignment ? ' panel-' + token.alignment : '') + '">' + panels.join('') + '</div>\n';
     }
   }, {
+    name: 'moyeIndentedText',
+    level: 'block',
+    start(source) {
+      const offset = source.indexOf('\n\u3000');
+      return offset < 0 ? undefined : offset + 1;
+    },
+    tokenizer(source) {
+      const line = /^(\u3000+)([^\n]*)(?:\n|$)/.exec(source);
+      if (!line || MoyeListMarkers.read(source, null, nestedListDepth + line[1].length)) return;
+      return {type:'moyeIndentedText', raw:line[0], depth:line[1].length, tokens:this.lexer.inlineTokens(line[2])};
+    },
+    renderer(token) {
+      return '<p data-moye-indent="' + token.depth + '">' + this.parser.parseInline(token.tokens) + '</p>\n';
+    }
+  }, {
     name: 'moyeList',
     level: 'block',
     start(source) {
-      const match = /\n(?= {0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLCDM]+\.|[a-zA-Z]\.|[零一二三四五六七八九十百千万]+\.)[ \t]+\S)/.exec(source);
+      const match = /\n(?=[ \u3000]{0,3}(?:[-*+]|\d{1,9}[.)]|[IVXLCDMivxlcdm]+\.|[a-zA-Z]\.|[零一二三四五六七八九十百千万]+\.)[ \t]+\S)/.exec(source);
       return match ? match.index + 1 : undefined;
     },
     tokenizer(source) {
-      const first = MoyeListMarkers.read(source);
-      if (!first || !/^ {0,3}$/.test(first.indent)) return;
+      const prefix = /^[ \t\u3000]*/.exec(source)[0];
+      if (/^ {4}|^\t/.test(prefix)) return;
+      const extra = prefix.split('\u3000').length - 1 || (!nestedListDepth && prefix ? 1 : 0);
+      const depth = nestedListDepth + extra;
+      const first = MoyeListMarkers.read(source, null, depth);
+      if (!first) return;
       const items = [];
       const lines = source.split('\n');
       let index = 0, consumed = 0;
       while (index < lines.length) {
-        const marker = MoyeListMarkers.read(lines[index], first.style);
+        const marker = MoyeListMarkers.read(lines[index], first.style, depth);
         if (!marker || marker.indent !== first.indent || marker.style !== first.style) break;
         const body = [lines[index].slice(marker.length)];
+        let childPadding = null;
         consumed += lines[index++].length + 1;
         while (index < lines.length) {
           const line = lines[index];
-          const indent = /^[ \t]*/.exec(line)[0].length;
-          if (line.trim() && indent <= first.indent.length) break;
-          body.push(line.slice(Math.min(indent, marker.length)));
+          const indent = /^[ \t\u3000]*/.exec(line)[0];
+          if (line.trim() && (!indent.startsWith(prefix) || indent.length <= prefix.length)) break;
+          const relative = indent.slice(prefix.length);
+          if (relative.startsWith('\u3000') && !MoyeListMarkers.hasMarker(line)) break;
+          const padding = /^[ \t]*/.exec(relative)[0].length;
+          if (padding && padding < marker.marker.length + marker.space.length + 4 &&
+              MoyeListMarkers.hasMarker(line) && (childPadding === null || padding < childPadding)) {
+            childPadding = padding;
+          }
+          // Strip the same parent offset throughout a subtree, including grandchildren.
+          const offset = childPadding ?? marker.marker.length + marker.space.length;
+          body.push(line.slice(prefix.length + Math.min(padding, offset)));
           consumed += line.length + 1;
           index++;
         }
         const text = body.join('\n');
         const task = /^\[([ xX])\](?:[ \t]+|$)/.exec(text);
-        items.push({checked: task ? task[1] !== ' ' : null, tokens: this.lexer.blockTokens(task ? text.slice(task[0].length) : text, [])});
+        const previousDepth = nestedListDepth;
+        nestedListDepth = depth + 1;
+        try {
+          items.push({checked: task ? task[1] !== ' ' : null, tokens:this.lexer.blockTokens(task ? text.slice(task[0].length) : text, [])});
+        } finally { nestedListDepth = previousDepth; }
       }
-      return {type:'moyeList', raw:source.slice(0, consumed), first, items};
+      return {type:'moyeList', raw:source.slice(0, consumed), first, items, extra};
     },
     renderer(token) {
       const tag = token.first.ordered ? 'ol' : 'ul';
       const start = token.first.ordered && token.first.value !== 1 ? ' start="' + token.first.value + '"' : '';
-      return '<' + tag + start + ' class="moye-list" data-list-style="' + token.first.style + '">' +
+      const indent = token.extra ? ' data-moye-indent="' + token.extra + '"' : '';
+      return '<' + tag + start + indent + ' class="moye-list" data-list-style="' + token.first.style + '">' +
         token.items.map(item => {
           const checkbox = item.checked === null ? '' : '<input type="checkbox" disabled' + (item.checked ? ' checked' : '') + '> ';
           return '<li' + (item.checked === null ? '' : ' class="task-list-item"') + '>' + checkbox + this.parser.parse(item.tokens) + '</li>';
@@ -819,6 +884,10 @@
 
   function markdownFragment(html) {
     const fragment = MoyeImages.fragment(html, safeFragment);
+    for (const node of fragment.querySelectorAll('p[data-moye-indent], .moye-list[data-moye-indent]')) {
+      const levels = Number(node.dataset.moyeIndent);
+      if (Number.isSafeInteger(levels) && levels > 0) node.style.marginInlineStart = levels + 'em';
+    }
     for (const group of fragment.querySelectorAll('.moye-tabs')) {
       const panels = group.querySelectorAll(':scope > .moye-tab-panel[data-tab-title]');
       const name = 'moye-tabs-' + uid();
@@ -1000,16 +1069,11 @@
       cm.setSelection(cm.posFromIndex(start + before.length), cm.posFromIndex(start + before.length + (selected || fallback).length));
       return;
     }
-    if (!selected && (type === 'list' || type === 'ordered')) {
-      const template = type === 'list' ? '- Item 1\n    + Item 1.1\n- Item 2' : '1. Item 1\n    1. Item 1.1\n2. Item 2';
-      const cursor = cm.getCursor();
-      const line = cm.getLine(cursor.line);
-      const before = line.slice(0, cursor.ch).trim() ? '\n\n' : '';
-      const after = line.slice(cursor.ch).trim() ? '\n\n' : '';
-      cm.replaceSelection(before + template + after, 'end', '+input');
+    if (['indent', 'outdent', 'list', 'ordered'].includes(type)) {
+      MoyeListEditing.apply(cm, type);
       return;
     }
-    const prefixes = { heading: type === 'heading' ? '#'.repeat(level) + ' ' : '', quote: '> ', list: '- ', ordered: '1. ', task: '- [ ] ' };
+    const prefixes = { heading: type === 'heading' ? '#'.repeat(level) + ' ' : '', quote: '> ', task: '- [ ] ' };
     if (prefixes[type]) {
       const start = cm.getCursor('from').line;
       let end = cm.getCursor('to').line;
@@ -1017,7 +1081,7 @@
       cm.operation(() => {
         for (let line = start; line <= end; line++) {
           if (type === 'heading') cm.replaceRange(prefixes.heading + cm.getLine(line).replace(/^ {0,3}#{1,6}(?:\s+|$)/, ''), { line, ch: 0 }, { line, ch: cm.getLine(line).length });
-          else cm.replaceRange(type === 'ordered' ? (line - start + 1) + '. ' : prefixes[type], { line, ch: 0 });
+          else cm.replaceRange(prefixes[type], { line, ch: 0 });
         }
       });
       return;
@@ -1281,7 +1345,8 @@
   }
   function updateConverterActions() {
     const empty = !markdownOutput.getValue().trim();
-    ['#copy-markdown', '#download-converted', '#use-converted'].forEach((selector) => { $(selector).disabled = empty; });
+    $('#use-converted').disabled = empty || unreadable(activeFolder());
+    ['#copy-markdown', '#download-converted'].forEach((selector) => { $(selector).disabled = empty; });
   }
   function filename(title, extension) {
     return (title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').slice(0, 100) || '未命名文档') + extension;
@@ -1345,8 +1410,7 @@
         convertHTML();
         toast('HTML 已导入，可转换后在编辑器中打开');
       } else {
-        createDocument(text, name);
-        toast('已导入：' + file.name);
+        if (createDocument(text, name)) toast('已导入：' + file.name);
       }
     } catch (error) { toast('读取文件失败，请重试。', true); }
   }
@@ -1360,37 +1424,142 @@
     if (setup) setup();
   }
   function showHelp() {
-    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，文档自动保存到用户名菜单「存储设置」所示的位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p><h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
+    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，新增目录时可选择线上云盘或本地存储。修改目录名称时可查看它的存储位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p><h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
   }
   function showFolderForm(id = null) {
     const folder = state.folders.find((item) => item.id === id);
-    if (id && !folder) return;
-    showDialog(folder ? '修改目录名称' : '新增目录', '<form id="folder-form"><label class="dialog-label" for="folder-name">目录名称</label><input id="folder-name" class="dialog-input" maxlength="40" autocomplete="off" placeholder="例如：工作文档、个人笔记"><div id="folder-error" class="dialog-error" role="status"></div><div class="dialog-buttons"><button id="cancel-folder" class="button button-outline" type="button">取消</button><button id="save-folder" class="button button-primary" type="submit">' + (folder ? '保存名称' : '新增目录') + '</button></div></form>', () => {
+    if (id && (!folder || unreadable(folder))) return;
+    const fixedKey = destination ? destination.fixed ? destination.fixedKey : 'cloud' : 'browser';
+    const canChoose = !folder && destination && !destination.fixed;
+    const key = folder ? storageKey(folder) : fixedKey;
+    const localFolder = folder && key !== 'cloud' && key !== 'browser';
+    const canRelocate = localFolder && !destination.fixed;
+    const recorded = localFolder ? destination.path(key) : '';
+    let handle = null;
+    const deviceHint = '<p class="folder-device-note">' + localDeviceNote + '</p>';
+    const pathField = '<label class="dialog-label" for="local-full-path">完整路径（选填，仅用于显示）</label>' +
+      '<input id="local-full-path" class="dialog-input" autocomplete="off" placeholder="浏览器无法读取时可留空">';
+    const picker = '<button id="pick-local" class="button button-outline" type="button">' +
+      (folder ? '更换本地目录' : '选择本地目录') + '</button> <span id="local-path"></span>';
+    const location = canChoose ? '<fieldset class="folder-storage"><legend>存储位置</legend>' +
+      '<label><input type="radio" name="storage" value="cloud" checked> 云盘</label>' +
+      '<label><input type="radio" name="storage" value="local"> 本地目录</label>' +
+      '<p id="folder-cloud-path"></p><div id="local-picker" hidden>' + deviceHint + picker + pathField + '</div></fieldset>' :
+      '<div class="folder-storage"><strong>存储位置</strong><p class="folder-location">' + (key === 'cloud' ?
+        icon('cloud') + '云盘目录' : localFolder ? icon('drive') + escapeHTML(recorded || destination.label(key) + '（尚未记录完整路径）') :
+        escapeHTML(storageDescription(key))) + '</p>' + (key !== 'cloud' && key !== 'browser' ? deviceHint : '') + (canRelocate ? picker +
+        '<div id="local-path-fields"' + (recorded ? ' hidden' : '') + '>' + pathField + '</div>' +
+        '<fieldset id="relocate-files" hidden><legend>是否将原目录的 Markdown 文档一并移入新目录？</legend>' +
+        '<label><input type="radio" name="migration" value="move"> 一并移动</label>' +
+        '<label><input type="radio" name="migration" value="keep"> 保留在原目录</label></fieldset>' : localFolder && !recorded ? pathField : '') + '</div>';
+    showDialog(folder ? '修改目录' : '新增目录', '<form id="folder-form"><label class="dialog-label" for="folder-name">目录名称</label><input id="folder-name" class="dialog-input" maxlength="40" autocomplete="off" placeholder="例如：工作文档、个人笔记">' + location + '<div id="folder-error" class="dialog-error" role="status"></div><div class="dialog-buttons"><button id="cancel-folder" class="button button-outline" type="button">取消</button><button id="save-folder" class="button button-primary" type="submit">' + (folder ? '保存修改' : '新增目录') + '</button></div></form>', () => {
       $('#folder-name').value = folder ? folder.name : '';
+      if (canChoose) {
+        $('#local-full-path').disabled = true;
+        $('#folder-cloud-path').textContent = destination.label('cloud') + '（按账号分配）';
+        $('.folder-storage').addEventListener('change', event => {
+          if (event.target.name !== 'storage') return;
+          const local = event.target.value === 'local';
+          $('#folder-cloud-path').hidden = local; $('#local-picker').hidden = !local;
+          $('#folder-error').textContent = '';
+        });
+      }
+      if (canChoose || canRelocate) {
+        $('#pick-local').onclick = async () => {
+          try {
+            if (!window.showDirectoryPicker) throw new Error('请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 选择本地目录。');
+            const picked = await window.showDirectoryPicker({mode:'readwrite', id:'moye-documents'});
+            const same = canRelocate && await destination.isCurrent(key,picked);
+            const path = await destination.knownPath(picked);
+            handle = same ? null : picked;
+            $('#local-path').textContent = '已选择：' + picked.name;
+            $('#local-full-path').disabled = false;
+            $('#local-full-path').value = path;
+            if (canRelocate) {
+              $('#local-path-fields').hidden = false;
+              $('#relocate-files').hidden = same;
+              $$('#relocate-files input').forEach(input => { input.checked = false; });
+            }
+            $('#folder-error').textContent = '';
+          } catch (e) { if (e.name !== 'AbortError') $('#folder-error').textContent = e.message; }
+        };
+      }
       $('#cancel-folder').addEventListener('click', () => $('#app-dialog').close());
-      $('#folder-form').addEventListener('submit', (event) => {
+      $('#folder-form').addEventListener('submit', async event => {
         event.preventDefault();
+        if (folder && unreadable(folder)) { $('#folder-error').textContent = '本地目录读取失败，无法修改。'; return; }
         const name = $('#folder-name').value.trim().normalize('NFC');
         if (!name || name.length > 40) { $('#folder-error').textContent = '请输入 1～40 个字符的目录名称。'; $('#folder-name').focus(); return; }
-        if (state.folders.some((item) => item.id !== id && item.name.normalize('NFC').toLowerCase() === name.toLowerCase())) { $('#folder-error').textContent = '已存在同名目录，请换一个名称。'; $('#folder-name').focus(); return; }
-        if (folder) {
-          folder.name = name;
-          updateDocumentList(); persist();
-          if (!activeDoc() && state.activeFolderId === id) document.title = name + ' · 墨页';
-        } else {
-          const created = { id: 'folder-' + uid(), name };
-          state.folders.push(created);
-          selectFolder(created.id);
-        }
-        $('#app-dialog').close();
-        toast(folder ? '目录名称已修改' : '已新增目录：' + name);
+        if (folder?.name !== name && state.folders.some((item) => item.id !== id && item.name.normalize('NFC').toLowerCase() === name.toLowerCase())) { $('#folder-error').textContent = '已存在同名目录，请换一个名称。'; $('#folder-name').focus(); return; }
+        const save = $('#save-folder');
+        if (save.disabled) return;
+        save.disabled = true;
+        const form = event.currentTarget;
+        form.inert = true;
+        try {
+          const choosingLocal = canChoose && form.elements.storage.value === 'local';
+          const selecting = handle && (canRelocate || choosingLocal);
+          let path = $('#local-full-path')?.value.trim() || '';
+          // The browser may not expose a system path for the selected directory.
+          // An empty path is valid; validate only what the user actually supplied.
+          if (path) {
+            path = path.replace(/^"(.*)"$/, '$1').replace(/[\\/]+$/, '');
+            const windows = /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path);
+            const parts = path.split(windows ? /[\\/]/ : '/');
+            const leaf = parts.pop().normalize();
+            const selectedName = (selecting ? handle.name : destination.label(key)).normalize();
+            if ((!windows && !path.startsWith('/')) || parts.some(part => part === '..' || part === '.') ||
+                (windows ? leaf.toLowerCase() !== selectedName.toLowerCase() : leaf !== selectedName)) {
+              throw new Error('完整路径格式不正确，末级名称应为「' + selectedName + '」；无法读取路径时可留空。');
+            }
+          }
+          if (canRelocate && handle) {
+            const choice = form.querySelector('input[name="migration"]:checked');
+            if (!choice) throw new Error('请选择将原文档一并移动，或保留在原目录。');
+            await flushDirectory();
+            const warning = await destination.relocate(folder, handle, path, name, choice.value === 'move', state);
+            try { await MoyeAccount.reopen(); }
+            catch (e) {
+              $('#app-dialog').close();
+              toast('新目录已绑定，请刷新页面重新读取。' + e.message, true);
+              return;
+            }
+            $('#app-dialog').close();
+            toast(warning || (choice.value === 'move' ? '已更换目录并迁移文档' : '已更换目录，原文件已保留'), Boolean(warning));
+            return;
+          }
+          if (folder) {
+            if (localFolder && path && path !== recorded) await destination.recordPath(key,path);
+            folder.name = name;
+            updateDocumentList(); persist();
+            if (!activeDoc() && state.activeFolderId === id) document.title = name + ' · 墨页';
+          } else if (choosingLocal) {
+            if (!handle) throw new Error('请先选择本地目录。');
+            await flushDirectory();
+            const part = await destination.attach(handle, name, state.documents, path);
+            state.folders.push(...part.folders); state.documents.push(...part.documents);
+            selectFolder(part.folders[0].id);
+          } else {
+            if (destination && !destination.label(fixedKey)) throw new Error('请重新打开并授权原本地目录。');
+            const created = destination ? destination.newFolder(fixedKey, name, 'folder-' + uid()) : {id:'folder-' + uid(), name, storage:'browser'};
+            state.folders.push(created);
+            selectFolder(created.id);
+          }
+          const modal = $('#app-dialog');
+          modal.close();
+          if (destination) await flushDirectory();
+          toast(folder ? '目录已更新' : '已新增目录：' + name);
+        } catch (e) {
+          if ($('#app-dialog').open) $('#folder-error').textContent = e.message;
+          else toast(e.message,true);
+        } finally { form.inert = false; save.disabled = false; }
       });
       $('#folder-name').focus(); $('#folder-name').select();
     });
   }
   function confirmDeleteFolder(id) {
     const folder = state.folders.find((item) => item.id === id);
-    if (!folder) return;
+    if (!folder || unreadable(folder)) return;
     const count = folderDocuments(id).length;
     if (count) {
       showDialog('目录中还有文档', '<div class="dialog-body"><p>「<strong>' + escapeHTML(folder.name) + '</strong>」中有 ' + count + ' 份文档，暂时不能删除。请先将文档移至其它目录，或删除目录内的文档。</p></div><div class="dialog-buttons"><button id="folder-delete-blocked" class="button button-primary">知道了</button></div>', () => $('#folder-delete-blocked').addEventListener('click', () => $('#app-dialog').close()));
@@ -1417,31 +1586,34 @@
     if (!doc) return;
     const current = state.folders.find((folder) => folder.id === doc.folderId);
     showDialog('移至其它目录', '<div class="dialog-body"><p>文档：<strong>' + escapeHTML(doc.title) + '</strong><br>当前目录：' + escapeHTML(current?.name || '') + '</p></div><form id="move-form"><fieldset class="move-folder-fieldset"><legend>选择目标目录</legend><div id="move-folder-options" class="move-folder-options"></div></fieldset><p id="move-folder-hint" class="dialog-body"></p><div class="dialog-buttons"><button type="button" id="cancel-move" class="button button-outline">取消</button><button type="submit" id="confirm-move" class="button button-primary" disabled>确认移动</button></div></form>', () => {
-      state.folders.forEach((folder) => {
+      sortedFolders().forEach((folder) => {
         const label = document.createElement('label');
         label.className = 'move-folder-option' + (folder.id === doc.folderId ? ' current-folder' : '');
         const input = document.createElement('input');
         input.type = 'radio'; input.name = 'target-folder'; input.value = folder.id;
-        input.disabled = folder.id === doc.folderId;
-        const symbol = document.createElement('span'); symbol.innerHTML = icon('folder');
+        input.disabled = folder.id === doc.folderId || unreadable(folder);
+        const symbol = document.createElement('span'); symbol.title = storageDescription(storageKey(folder)); symbol.innerHTML = icon(folderIcon(folder));
         const name = document.createElement('span'); name.className = 'move-folder-name'; name.textContent = folder.name;
-        const count = document.createElement('small'); count.textContent = folder.id === doc.folderId ? '当前目录' : folderDocuments(folder.id).length + ' 份文档';
+        const count = document.createElement('small'); count.textContent = unreadable(folder) ? '读取失败' : folder.id === doc.folderId ? '当前目录' : folderDocuments(folder.id).length + ' 份文档';
         input.addEventListener('change', () => { $('#confirm-move').disabled = false; });
         label.append(input, symbol, name, count);
         $('#move-folder-options').append(label);
       });
       $('#move-folder-hint').textContent = state.folders.length < 2 ? '还没有其它目录，请先在「我的文档」中新增目录。' : '移动后保留文档名称与内容。';
       $('#cancel-move').addEventListener('click', () => $('#app-dialog').close());
-      $('#move-form').addEventListener('submit', (event) => {
+      $('#move-form').addEventListener('submit', async (event) => {
         event.preventDefault();
         const id = $('#move-form input[name="target-folder"]:checked')?.value;
         const target = state.folders.find((folder) => folder.id === id);
-        if (!target || target.id === doc.folderId) return;
+        if (!target || unreadable(target) || target.id === doc.folderId) return;
         doc.folderId = target.id;
         expandFolder(target.id);
         if (doc.id === state.activeId) state.activeFolderId = target.id;
         updateDocumentList(); persist();
         $('#app-dialog').close();
+        if (destination) {
+          try { await flushDirectory(); } catch (e) { toast(e.message,true); return; }
+        }
         toast('文档已移至「' + target.name + '」');
       });
     });
@@ -1501,6 +1673,19 @@
     $$('.nav-item').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
     $('.sidebar .brand').addEventListener('click', (event) => { event.preventDefault(); setView('editor'); });
     ['#new-document', '#sidebar-new', '#empty-new-document'].forEach((selector) => $(selector).addEventListener('click', () => createDocument()));
+    window.addEventListener('focus', () => checkFolderRead(activeFolder()));
+    $('#retry-local-folder').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      const folder = activeFolder();
+      if (!folder || !destination?.canRetry(folder)) return;
+      button.disabled = true;
+      try {
+        await destination.retry(folder);
+        await flushDirectory();
+        await MoyeAccount.reopen();
+      } catch (error) { toast(error.message,true); }
+      finally { button.disabled = false; }
+    });
     $('#new-folder').addEventListener('click', () => showFolderForm());
     $('#move-document').addEventListener('click', () => { if (activeDoc()) showMoveDocument(activeDoc().id); });
     $('#mobile-library-button').addEventListener('click', () => setLibraryOpen(!document.body.classList.contains('library-open')));
@@ -1549,6 +1734,8 @@
           '用 `::` 开始一个节点。试着把「功能开发」前的 `[doing]` 改成 `[done]`，观察节点状态的变化。',
           timelineTemplate,
           '## 列表',
+          '点击列表按钮可切换当前行或选中行的类型，再点同一种列表即可转回正文。按 Tab 增加缩进；有缩进时按删除键可减少一级。移动列表项时，子项随之移动。',
+          '有序列表每三级循环使用 `1.`、`a.`、`i.`，无序列表依次使用 `-`、`+`、`*`。',
           '**说明**',
           '- 无序列表：行首使用 `-`（默认圆点）、`+`（空心圆）、`*`（实心方块）',
           '- 有序列表：行首使用阿拉伯数字、罗马数字 `I.`、字母 `a.`、汉字 `一.` 加点',
@@ -1642,7 +1829,10 @@
     $('#document-title').addEventListener('change', renameDocument);
     $('#document-title').addEventListener('keydown', (event) => { if (event.key === 'Enter') { renameDocument(); editor.cm.focus(); } });
     $('#save-markdown').addEventListener('click', saveMarkdown);
-    $('#retry-save').addEventListener('click', persist);
+    $('#retry-save').addEventListener('click', () => {
+      if (unreadable(activeFolder()) && destination.canRetry(activeFolder())) $('#retry-local-folder').click();
+      else persist();
+    });
     $('#export-html').addEventListener('click', exportHTML);
     $$('.format-toolbar [data-format]').forEach((button) => {
       button.addEventListener('mousedown', (event) => event.preventDefault());
@@ -1706,8 +1896,10 @@
     $('#find-button').addEventListener('click', () => { editor.cm.focus(); editor.cm.execCommand('find'); });
     $('#help-button').addEventListener('click', showHelp);
     $('#theme-button').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persist(); });
-    $('#close-dialog').addEventListener('click', () => $('#app-dialog').close());
-    $('#app-dialog').addEventListener('click', (event) => { if (event.target === $('#app-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
+    const folderSubmitting = () => Boolean($('#app-dialog #folder-form[inert]'));
+    $('#app-dialog').addEventListener('cancel', event => { if (folderSubmitting()) event.preventDefault(); });
+    $('#close-dialog').addEventListener('click', () => { if (!folderSubmitting()) $('#app-dialog').close(); });
+    $('#app-dialog').addEventListener('click', (event) => { if (!folderSubmitting() && event.target === $('#app-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
     $('#html-example').addEventListener('click', () => { importedHTMLName = ''; htmlInput.setValue(exampleHTML); convertHTML(); conversionDirty = false; });
     $('#clear-html').addEventListener('click', () => {
       if (!htmlInput.getValue()) return;
@@ -1719,7 +1911,7 @@
     $('#convert-html').addEventListener('click', convertHTML);
     $('#copy-markdown').addEventListener('click', () => copyText(convertHTML()));
     $('#download-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim()) { download(result, filename(importedHTMLName || '转换后的文档', '.md'), 'text/markdown'); conversionDirty = false; } });
-    $('#use-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim()) { createDocument(result, importedHTMLName || 'HTML 转换文档'); conversionDirty = false; toast('已作为新文档打开'); } });
+    $('#use-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim() && createDocument(result, importedHTMLName || 'HTML 转换文档')) { conversionDirty = false; toast('已作为新文档打开'); } });
     $('#image-input').addEventListener('change', (event) => {
       const file = event.target.files[0];
       if (!file) return;
@@ -1780,7 +1972,7 @@
     destination = target;
     state = loaded;
     dirty = false;
-    lastWritten = target?.workspace ? JSON.stringify(state) : null;
+    lastWritten = target?.workspace && !target.catalogChanged ? JSON.stringify(state) : null;
     $('#retry-save').hidden = true;
     applyTheme();
     if (!editor) {
@@ -1802,7 +1994,7 @@
     refreshEditors();
   }
   MoyeAccount.start({
-    open: openWorkspace, validate: loadState, toast,
+    open: openWorkspace, toast,
     flush: async () => {
       if (destination) await flushDirectory();
       else if (dirty && !persist()) throw new Error('浏览器草稿保存失败。');

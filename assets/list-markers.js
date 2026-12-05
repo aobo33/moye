@@ -4,7 +4,7 @@ const MoyeListMarkers = (() => {
   const chineseUnits = {十:10, 百:100, 千:1000, 万:10000};
   const romanPlaces = [['M',1000], ['CM',900], ['D',500], ['CD',400], ['C',100], ['XC',90],
     ['L',50], ['XL',40], ['X',10], ['IX',9], ['V',5], ['IV',4], ['I',1]];
-  const pattern = /^([ \t]*)([-+*]|\d{1,9}[.)]|(?:[A-Za-z]+|[零一二三四五六七八九十百千万]+)\.)([ \t]+)/;
+  const pattern = /^([ \t\u3000]*)([-+*]|\d{1,9}[.)]|(?:[A-Za-z]+|[零一二三四五六七八九十百千万]+)\.)([ \t]+)/;
 
   function chineseNumber(text) {
     let total = 0, group = 0, digit = 0;
@@ -46,7 +46,7 @@ const MoyeListMarkers = (() => {
     return label;
   }
 
-  function read(line, precedingStyle) {
+  function read(line, precedingStyle, depth = 0) {
     const match = pattern.exec(line);
     if (!match) return null;
     const [, indent, marker, space] = match;
@@ -55,14 +55,17 @@ const MoyeListMarkers = (() => {
     let style;
     if (!label) style = {'-':'disc', '+':'circle', '*':'square'}[marker];
     else if (/^\d/.test(label)) { style = 'decimal'; value = Number(label); }
-    else if (/^[IVXLCDM]+$/.test(label) && precedingStyle !== 'upper-alpha') {
-      style = 'upper-roman';
+    else if ((/^[IVXLCDM]+$/.test(label) && precedingStyle !== 'upper-alpha') ||
+             (/^[ivxlcdm]+$/.test(label) && (precedingStyle === 'lower-roman' ||
+               (precedingStyle !== 'lower-alpha' && depth % 3 === 2)))) {
+      const upper = label.toUpperCase();
+      style = label === upper ? 'upper-roman' : 'lower-roman';
       value = 0;
       let offset = 0;
       for (const [symbol, weight] of romanPlaces) {
-        while (label.startsWith(symbol, offset)) { value += weight; offset += symbol.length; }
+        while (upper.startsWith(symbol, offset)) { value += weight; offset += symbol.length; }
       }
-      if (offset !== label.length || value > 3999 || romanLabel(value) !== label) return null;
+      if (offset !== label.length || value > 3999 || romanLabel(value) !== upper) return null;
     } else if (/^[a-z]+$|^[A-Z]+$/.test(label)) {
       style = label === label.toLowerCase() ? 'lower-alpha' : 'upper-alpha';
       // Multi-letter markers continue alphabetic lists (z, aa) without treating prose as a list.
@@ -75,10 +78,10 @@ const MoyeListMarkers = (() => {
     return {indent, marker, space, style, value, ordered: Boolean(label), length: match[0].length};
   }
 
-  function next(item) {
-    const value = item.value + 1;
+  function label(item, value) {
     switch (item.style) {
-      case 'decimal': return String(value).padStart(item.marker.length - 1, '0') + item.marker.slice(-1);
+      case 'decimal': return String(value).padStart(item.marker.startsWith('0') ? item.marker.length - 1 : 1, '0') + item.marker.slice(-1);
+      case 'lower-roman': return romanLabel(value).toLowerCase() + '.';
       case 'upper-roman': return romanLabel(value) + '.';
       case 'lower-alpha': return alphaLabel(value) + '.';
       case 'upper-alpha': return alphaLabel(value).toUpperCase() + '.';
@@ -86,5 +89,5 @@ const MoyeListMarkers = (() => {
       default: return item.marker;
     }
   }
-  return {read, next, hasMarker: line => pattern.test(line)};
+  return {read, label, next: item => label(item, item.value + 1), hasMarker: line => pattern.test(line)};
 })();

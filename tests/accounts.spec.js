@@ -26,10 +26,27 @@ async function login(page, account='admin', pwd=adminPass) {
   await expect(page.locator('#user-name')).toBeVisible();
 }
 async function menu(page, action) { await page.locator('#user-button').click(); await page.locator(action).click(); }
-async function expectCurrentStorage(page, title) {
-  const current = page.locator('.storage-choice[aria-current="true"]');
-  await expect(current.locator('strong')).toHaveText(title);
-  await expect(current.locator('.storage-current')).toContainText('当前使用');
+async function addLocalFolder(page, name) {
+  await page.locator('#new-folder').click();
+  await page.locator('#folder-name').fill(name);
+  await page.getByRole('radio',{name:'本地目录'}).check();
+  await page.locator('#pick-local').click();
+  await expect(page.locator('#local-path')).toContainText('已选择：');
+  const selected = await page.locator('#local-path').textContent();
+  await page.locator('#local-full-path').fill('/测试/' + selected.replace('已选择：',''));
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+}
+async function checkFolderLocation(page, name, location) {
+  await page.getByRole('button',{name:'修改目录：' + name,exact:true}).click();
+  await expect(page.locator('.folder-storage')).toContainText(location);
+  if (location === '云盘目录') {
+    await expect(page.locator('.folder-location')).toHaveText('云盘目录');
+    await expect(page.locator('.folder-location svg')).toBeVisible();
+    await expect(page.locator('#folder-form')).not.toContainText('/moye/doc/');
+    await expect(page.locator('#pick-local')).toHaveCount(0);
+  }
+  await page.locator('#cancel-folder').click();
 }
 async function createUser(request, name) {
   const signed=await request.post(url+'api/login',{headers:{'X-Moye-Request':'1'},data:{account:'admin',password:adminPass}});
@@ -50,12 +67,9 @@ test('tourist login and profile controls respect the guest boundary',async({page
   }
   await expect(page.getByRole('link',{name:/Built with Editor/})).toHaveCount(0);
   await page.locator('#user-button').click();
-  await expect(page.locator('#user-password + #menu-storage')).toHaveText('存储设置');
-  await page.getByRole('button',{name:'存储设置', exact:true}).click();
-  await expect(page.getByRole('dialog',{name:'存储设置'})).toBeVisible();
-  await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/default/');
-  await expectCurrentStorage(page, '浏览器草稿');
-  await expect(page.locator('#pick-local')).toHaveCount(0);
+  await expect(page.locator('#menu-storage')).toHaveCount(0);
+  await page.locator('#user-button').click();
+  await checkFolderLocation(page, '默认目录', '当前浏览器');
   await expect(page.locator('#admin-entry')).toBeHidden();
   expect((await page.request.get(url+'api/workspace')).status()).toBe(401);
   expect((await page.request.get(url+'doc/default/')).status()).toBe(404);
@@ -76,10 +90,10 @@ test('named guest keeps its storage location and cannot change or recover its pa
   await page.locator('.account-close').click();
   expect((await page.request.put(url + 'api/password', {headers, data:{password:'another-password'}})).status()).toBe(403);
   expect((await request.post(url + 'api/recover', {headers, data:{account:' GUEST ',email:'guest@example.com'}})).status()).toBe(403);
-  await menu(page, '#menu-storage');
-  await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/Guest/');
-  await expectCurrentStorage(page, '线上云盘目录');
-  await expect(page.locator('#pick-local, #use-cloud')).toHaveCount(0);
+  await checkFolderLocation(page,'默认目录','云盘目录');
+  await page.locator('#new-folder').click();
+  await expect(page.locator('#folder-form input[type=radio]')).toHaveCount(0);
+  await page.locator('#cancel-folder').click();
 
   // Simulate the local directory saved by this account before the restriction.
   await page.evaluate(async id => {
@@ -88,10 +102,10 @@ test('named guest keeps its storage location and cannot change or recover its pa
   }, user.id);
   await page.reload();
   await expect(page.locator('#user-name')).toBeVisible();
-  await menu(page, '#menu-storage');
-  await expect(page.locator('.storage-choice code')).toHaveText('已有目录');
-  await expectCurrentStorage(page, '本地存储目录');
-  await expect(page.locator('#pick-local, #use-cloud')).toHaveCount(0);
+  await checkFolderLocation(page,'默认目录','已有目录');
+  await page.locator('#new-folder').click();
+  await expect(page.locator('.folder-storage')).toContainText('已有目录');
+  await expect(page.locator('#folder-form input[type=radio]')).toHaveCount(0);
 });
 
 test('administrator manages profiles, avatars, login credentials and deletion',async({page,browser}) => {
@@ -142,7 +156,8 @@ test('cloud Markdown files survive re-login, are private and reject stale update
     const p=await other.newPage();
     await login(p,'separate_user','test-password');
     await expect(p.locator('.document-row')).toHaveCount(0);
-    await menu(p,'#user-exit'); await login(p,'cloud_user','test-password');
+    await menu(p,'#user-exit'); await expect(p.locator('#login-account')).toBeVisible();
+    await login(p,'cloud_user','test-password');
     await expect(p.locator('#markdown-preview h1')).toHaveText('我的云盘');
     await value(p,'# 新版本'); await expect(p.locator('#save-status')).toHaveText('已保存到线上云盘');
     await value(page,'# 本页草稿'); await expect(page.locator('#save-status')).toContainText('其他窗口更新');
@@ -155,36 +170,47 @@ test('local directory reads and writes files, remembers handle and keeps cloud s
   await page.addInitScript(()=>{ window.showDirectoryPicker=async()=> (await navigator.storage.getDirectory()).getDirectoryHandle('本地笔记',{create:true}); });
   await login(page,'local_user','test-password');
   await page.evaluate(async()=>{const dir=await window.showDirectoryPicker();const f=await dir.getFileHandle('已有文件.md',{create:true});const w=await f.createWritable();await w.write('# 来自目录');await w.close();});
-  await menu(page,'#menu-storage'); await page.locator('#pick-local').click();
+  await addLocalFolder(page, '本地资料');
   await expect(page.locator('#markdown-preview h1')).toHaveText('来自目录');
   await value(page,'# 本地修改'); await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
   async function disk(){return page.evaluate(async()=> (await (await (await window.showDirectoryPicker()).getFileHandle('已有文件.md')).getFile()).text());}
   expect(await disk()).toBe('# 本地修改');
   await page.reload(); await expect(page.locator('#markdown-preview h1')).toHaveText('本地修改');
   await page.evaluate(async()=>{const f=await (await window.showDirectoryPicker()).getFileHandle('已有文件.md');const w=await f.createWritable();await w.write('# 外部更新');await w.close();});
-  await menu(page,'#menu-storage');
-  await expectCurrentStorage(page, '本地存储目录');
-  await page.locator('#reread-local').click(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
-  await menu(page,'#menu-storage'); await page.locator('#use-cloud').click();
-  await expect(page.getByRole('dialog',{name:'存储设置'})).toBeHidden();
-  await menu(page,'#menu-storage');
-  await expect(page.locator('.storage-choice code')).toHaveText('/moye/doc/local_user/');
-  await expectCurrentStorage(page, '线上云盘目录');
-  await expect(page.locator('#use-cloud')).toHaveCount(0);
-  await page.getByRole('button',{name:'关闭', exact:true}).click();
-  await expect(page.locator('.document-row')).toHaveCount(0);
+  await page.reload(); await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
+  await checkFolderLocation(page,'本地资料','本地笔记');
+  await checkFolderLocation(page,'默认目录','云盘目录');
+  const {user} = await (await page.request.get(url+'api/session')).json();
+  const cloudDocs = async () => {
+    const result = await page.request.get(url+'api/workspace', {headers:{'X-Moye-User':user.id}});
+    expect(result.ok()).toBe(true);
+    return (await result.json()).workspace?.documents || [];
+  };
+  expect(await cloudDocs()).toHaveLength(0);
+  async function moveTo(name) {
+    await page.locator('#move-document').click();
+    await page.locator('.move-folder-option').filter({hasText:name}).locator('input').check();
+    await page.locator('#confirm-move').click();
+  }
+  await moveTo('默认目录');
+  await expect.poll(async () => (await cloudDocs()).map(d => d.content)).toEqual(['# 外部更新']);
+  await expect.poll(() => page.evaluate(async () => {
+    const dir = await window.showDirectoryPicker();
+    for await (const name of dir.keys()) if (name.endsWith('.md')) return name;
+    return null;
+  })).toBeNull();
+  await moveTo('本地资料');
+  await expect.poll(cloudDocs).toHaveLength(0);
   expect(await disk()).toBe('# 外部更新');
-  await page.reload();await expect(page.locator('.document-row')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('外部更新');
 });
 test('local edits preserve an externally changed file and stay available to download',async({page,request})=>{
   await createUser(request,'conflict_user');
   await page.addInitScript(()=>{ window.showDirectoryPicker=async()=> (await navigator.storage.getDirectory()).getDirectoryHandle('手稿',{create:true}); });
   await login(page,'conflict_user','test-password');
-  await menu(page,'#menu-storage'); await page.locator('#pick-local').click();
-  await expect(page.getByRole('dialog',{name:'存储设置'})).toBeHidden();
-  await menu(page,'#menu-storage');
-  await expect(page.locator('.storage-choice').last()).toContainText('手稿');
-  await page.getByRole('button',{name:'关闭', exact:true}).click();
+  await addLocalFolder(page, '手稿本');
+  await checkFolderLocation(page, '手稿本', '手稿');
   await page.locator('#new-document').click();
   await page.locator('#document-title').fill('现场记录'); await page.locator('#document-title').press('Enter');
   await value(page,'原稿'); await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
@@ -195,6 +221,22 @@ test('local edits preserve an externally changed file and stay available to down
   expect(await page.evaluate(async()=> (await (await (await window.showDirectoryPicker()).getFileHandle('现场记录.md')).getFile()).text())).toBe('外部修改');
   const pending=page.waitForEvent('download'); await page.locator('#save-markdown').click();
   expect(await readFile(await (await pending).path(),'utf8')).toBe('尚未保存的本页修改');
+});
+
+test('a newly registered account saves its first document in its default cloud folder', async ({page, request}) => {
+  const account = 'signup_cloud';
+  const password = 'test-password';
+  const registered = await request.post(url+'api/register', {headers:{'X-Moye-Request':'1'},
+    data:{account,name:'云盘测试',email:'signup-cloud@example.test',password,avatar:1}});
+  expect(registered.ok()).toBe(true);
+  await login(page,account,password);
+  await expect(page.locator('.folder-name')).toHaveText(['默认目录']);
+  await checkFolderLocation(page,'默认目录','云盘目录');
+  await page.locator('#new-document').click();
+  await value(page,'# 首份云盘文档');
+  await expect(page.locator('#document-folder')).toHaveText('默认目录');
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  expect(await readFile(path.join(root,'doc',account,'未命名文档.md'),'utf8')).toBe('# 首份云盘文档');
 });
 
 test('registration and password recovery deliver a usable password only to the matching mailbox', async ({page,request}) => {
@@ -306,4 +348,338 @@ test('profile edits persist and reject contacts already used by another account'
   await save.click();
   await expect(form).toBeHidden();
   expect((await register({...registration,account:'new_candidate',email:'LIN@example.test',phone:''})).status()).toBe(409);
+});
+
+test('existing cloud and legacy local classifications keep their names, files and storage', async ({page, request}) => {
+  await createUser(request,'migrate_folders');
+  await login(page,'migrate_folders','test-password');
+  const {user} = await (await page.request.get(url + 'api/session')).json();
+  const headers = {'X-Moye-User':user.id,'X-Moye-Request':'1'};
+  const {revision} = await (await page.request.get(url+'api/workspace',{headers})).json();
+  const result = await page.request.put(url+'api/workspace',{headers,data:{revision, workspace:{
+    version:1, folders:[{id:'default',name:'云端原目录'}],
+    documents:[{id:'cloud-old',folderId:'default',title:'原云端文档',content:'旧云盘正文'}]
+  }}});
+  expect(result.ok()).toBe(true);
+  await page.evaluate(async id => {
+    const handle = await (await navigator.storage.getDirectory()).getDirectoryHandle('原电脑目录',{create:true});
+    async function put(file,text) {
+      const stream = await (await handle.getFileHandle(file,{create:true})).createWritable();
+      await stream.write(text); await stream.close();
+    }
+    await put('.moye-workspace.json',JSON.stringify({
+      version:1, folders:[{id:'default',name:'资料2'},{id:'old-b',name:'资料10'}],
+      documents:[{id:'old-a',file:'a.md',title:'本地甲',folderId:'default'},{id:'old-doc-b',file:'b.md',title:'本地乙',folderId:'old-b'}],
+      activeFolderId:'old-b', activeId:'old-doc-b'
+    }));
+    await put('a.md','甲正文'); await put('b.md','乙正文');
+    await MoyeDirectory.preference(id,{handle});
+  },user.id);
+  await page.reload();
+  await expect(page.locator('#document-title')).toHaveValue('本地乙');
+  await expect(page.locator('.folder-name')).toHaveText(['云端原目录','资料2','资料10']);
+  await checkFolderLocation(page,'资料2','原电脑目录');
+  await checkFolderLocation(page,'云端原目录','云盘目录');
+  await page.getByRole('button',{name:'修改目录：资料10'}).click();
+  await page.locator('#folder-name').fill('本地归档');
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
+  await page.reload();
+  await expect(page.locator('#document-folder')).toHaveText('本地归档');
+  const {workspace} = await (await page.request.get(url+'api/workspace',{headers})).json();
+  expect(workspace.documents.map(d => d.content)).toEqual(['旧云盘正文']);
+  expect(workspace.folders.map(f => f.name)).toEqual(['云端原目录']);
+  expect(await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('原电脑目录');
+    const files = [];
+    for await (const name of dir.keys()) if (name.endsWith('.md')) files.push(name);
+    return files.sort();
+  })).toEqual(['a.md','b.md']);
+});
+
+test('local bindings are independent and a failed transfer keeps the source file',async ({page,request}) => {
+  await createUser(request,'local_bindings');
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(window.pickedName || 'A',{create:true});
+  });
+  await login(page,'local_bindings','test-password');
+  await addLocalFolder(page,'A资料');
+  await page.locator('#new-document').click();
+  await value(page,'保留原稿');
+  await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
+  await page.evaluate(() => { window.pickedName='B'; });
+  await addLocalFolder(page,'B资料');
+  await page.locator('#new-folder').click();
+  await page.locator('#folder-name').fill('重复绑定');
+  await page.getByRole('radio',{name:'本地目录'}).check();
+  await page.locator('#pick-local').click();
+  await page.locator('#local-full-path').fill('/测试/B');
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#folder-error')).toContainText('已在');
+  await page.locator('#cancel-folder').click();
+  await page.getByRole('button',{name:'打开目录：A资料'}).click();
+  await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
+  // A concurrent change to the destination manifest must prevent source deletion.
+  await page.evaluate(async () => {
+    const dir = await window.showDirectoryPicker();
+    const f = await dir.getFileHandle('.moye-workspace.json');
+    const text = await (await f.getFile()).text();
+    const stream = await f.createWritable(); await stream.write(text+'\n'); await stream.close();
+  });
+  await page.locator('#move-document').click();
+  await page.locator('.move-folder-option').filter({hasText:'B资料'}).locator('input').check();
+  await page.locator('#confirm-move').click();
+  await expect(page.locator('#save-status')).toContainText('其他位置修改');
+  expect(await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('A');
+    return (await (await dir.getFileHandle('未命名文档.md')).getFile()).text();
+  })).toBe('保留原稿');
+});
+
+test('new cloud folder is account-assigned and an empty local binding can be removed and reused', async ({page,request}) => {
+  await createUser(request,'folder_creation');
+  await page.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('可复用目录',{create:true}); });
+  await login(page,'folder_creation','test-password');
+  await page.locator('#new-folder').click();
+  await expect(page.getByRole('radio',{name:'云盘'})).toBeChecked();
+  await expect(page.locator('#folder-cloud-path')).toContainText('/moye/doc/folder_creation/');
+  await page.locator('#folder-name').fill('云端项目');
+  await page.locator('#save-folder').click();
+  await checkFolderLocation(page,'云端项目','云盘目录');
+  await addLocalFolder(page,'本地项目');
+  await page.getByRole('button',{name:'删除目录：本地项目',exact:true}).click();
+  await page.locator('#confirm-delete-folder').click();
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  await page.reload();
+  await expect(page.locator('.folder-name')).toHaveText(['默认目录','云端项目']);
+  await addLocalFolder(page,'新的本地项目');
+  await checkFolderLocation(page,'新的本地项目','可复用目录');
+});
+
+test('changing a local binding can move Markdown byte-for-byte or keep the originals',async ({page,request}) => {
+  await createUser(request,'rebind_user');
+  await page.addInitScript(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(window.pickedName || '原位置',{create:true});
+  });
+  await login(page,'rebind_user','test-password');
+  await page.evaluate(async () => {
+    const dir = await window.showDirectoryPicker();
+    for (const [name, bytes] of [['原文件.markdown',new Uint8Array([239,187,191,65,13,10])],['附件.txt','留在原处']]) {
+      const w = await (await dir.getFileHandle(name,{create:true})).createWritable();
+      await w.write(bytes); await w.close();
+    }
+  });
+  await addLocalFolder(page,'手稿');
+  await checkFolderLocation(page,'手稿','/测试/原位置');
+  async function choose(name) {
+    await page.getByRole('button',{name:'修改目录：手稿'}).click();
+    await page.evaluate(name => { window.pickedName = name; },name);
+    await page.locator('#pick-local').click();
+    await page.locator('#local-full-path').fill('/测试/' + name);
+  }
+  async function names(dirName) {
+    return page.evaluate(async name => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+      const entries = [];
+      for await (const key of dir.keys()) if (!key.startsWith('.moye-')) entries.push(key);
+      return entries.sort();
+    },dirName);
+  }
+  await choose('新位置');
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#folder-error')).toContainText('请选择将原文档');
+  await page.getByRole('radio',{name:'一并移动',exact:true}).check();
+  await page.evaluate(async () => {
+    const dir = await window.showDirectoryPicker();
+    const w = await (await dir.getFileHandle('原文件.markdown',{create:true})).createWritable();
+    await w.write('已有文件'); await w.close();
+  });
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#folder-error')).toContainText('同名文件');
+  expect(await names('原位置')).toEqual(['原文件.markdown','附件.txt']);
+  await page.evaluate(async () => (await window.showDirectoryPicker()).removeEntry('原文件.markdown'));
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  expect(await names('原位置')).toEqual(['附件.txt']);
+  expect(await names('新位置')).toEqual(['原文件.markdown']);
+  expect(await page.evaluate(async () => {
+    const file = await (await (await window.showDirectoryPicker()).getFileHandle('原文件.markdown')).getFile();
+    return Array.from(new Uint8Array(await file.arrayBuffer()));
+  })).toEqual([239,187,191,65,13,10]);
+  await page.reload();
+  await checkFolderLocation(page,'手稿','/测试/新位置');
+  await choose('仅切换');
+  await page.getByRole('radio',{name:'保留在原目录'}).check();
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await expect(page.locator('.document-row')).toHaveCount(0);
+  expect(await names('新位置')).toEqual(['原文件.markdown']);
+  expect(await names('仅切换')).toEqual([]);
+  await page.reload();
+  await checkFolderLocation(page,'手稿','/测试/仅切换');
+});
+
+for (const migrate of [true, false]) {
+test('rebinding one legacy folder preserves its siblings when ' + (migrate ? 'moving files' : 'retaining files'), async ({page,request}) => {
+  const account = migrate ? 'legacy_move' : 'legacy_keep';
+  await createUser(request,account);
+  await login(page,account,'test-password');
+  const {user} = await (await page.request.get(url+'api/session')).json();
+  await page.evaluate(async id => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('共享原位置',{create:true});
+    const docs = ['甲','乙'].map(name => ({id:name, title:name, file:name+'.md',folderId:name}));
+    for (const [name, content] of [['甲.md','甲'],['乙.md','乙'],['.moye-workspace.json',JSON.stringify({
+      version:1, folders:docs.map(d => ({id:d.id,name:d.title})), documents:docs
+    })]]) {
+      const w = await (await dir.getFileHandle(name,{create:true})).createWritable();
+      await w.write(content); await w.close();
+    }
+    await MoyeDirectory.preference(id,{handle:dir});
+  },user.id);
+  await page.reload();
+  await page.getByRole('button',{name:'修改目录：乙'}).click();
+  await page.locator('#local-full-path').fill('/测试/共享原位置');
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await page.evaluate(() => { window.showDirectoryPicker=async () => (await navigator.storage.getDirectory()).getDirectoryHandle('甲的新位置',{create:true}); });
+  await page.getByRole('button',{name:'修改目录：甲'}).click();
+  await expect(page.locator('.folder-location')).toContainText('/测试/共享原位置');
+  await page.locator('#pick-local').click();
+  await page.locator('#local-full-path').fill('/测试/甲的新位置');
+  await page.getByRole('radio',{name:migrate ? '一并移动' : '保留在原目录',exact:true}).check();
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await page.reload();
+  await checkFolderLocation(page,'甲','/测试/甲的新位置');
+  await checkFolderLocation(page,'乙','/测试/共享原位置');
+  expect((await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const result = [];
+    for (const name of ['共享原位置','甲的新位置']) {
+      const dir = await root.getDirectoryHandle(name);
+      for await (const file of dir.keys()) if (file.endsWith('.md')) result.push([name,file]);
+    }
+    return result;
+  })).sort()).toEqual((migrate ? [['共享原位置','乙.md'],['甲的新位置','甲.md']] : [['共享原位置','乙.md'],['共享原位置','甲.md']]).sort());
+  await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('共享原位置');
+    const stream = await (await dir.getFileHandle('外部新增.md',{create:true})).createWritable();
+    await stream.write('新文件'); await stream.close();
+  });
+  await page.reload();
+  const sibling = page.locator('.folder-section').filter({has:page.getByRole('button',{name:'打开目录：乙',exact:true})});
+  await expect(sibling.locator('.document-name')).toHaveText(['乙','外部新增']);
+});
+}
+
+test('an unreadable local folder retains its name, blocks document creation and recovers after retry', async ({page,request,browser}) => {
+  const account = 'unavailable_local';
+  await createUser(request,account);
+  await page.addInitScript(() => { window.showDirectoryPicker = async () =>
+    (await navigator.storage.getDirectory()).getDirectoryHandle('本机实际目录',{create:true}); });
+  await login(page,account,'test-password');
+  await page.locator('#new-folder').click();
+  await page.getByRole('radio',{name:'本地目录'}).check();
+  await expect(page.locator('.folder-device-note')).toHaveText('本地目录仅适合当前设备使用，跨设备无法读取');
+  await page.locator('#cancel-folder').click();
+  await addLocalFolder(page,'我的本地手稿');
+  await page.locator('#new-document').click();
+  await value(page,'# 私有手稿');
+  await expect(page.locator('#save-status')).toHaveText('已保存到本地目录');
+
+  async function checkBlocked(p) {
+    const row = p.locator('.folder-unreadable').filter({hasText:'我的本地手稿'});
+    const open = row.getByRole('button',{name:'打开目录：我的本地手稿'});
+    await expect(open).toHaveAccessibleDescription('本地目录读取失败');
+    await expect(row.getByRole('button',{name:'修改目录：我的本地手稿'})).toBeDisabled();
+    await open.click();
+    await expect(p.locator('#empty-folder-title')).toHaveText('本地目录读取失败');
+    for (const id of ['new-document','sidebar-new','empty-new-document','open-file']) await expect(p.locator('#'+id)).toBeDisabled();
+    await p.locator('[data-view="html-markdown"]').click();
+    await p.locator('#html-example').click();
+    await expect(p.locator('#use-converted')).toBeDisabled();
+    await p.getByRole('button',{name:'打开目录：默认目录'}).click();
+    await expect(p.locator('#new-document')).toBeEnabled();
+  }
+
+  // Another profile has the same account, but no directory handle or local Markdown.
+  const other = await browser.newContext();
+  try {
+    const remote = await other.newPage();
+    await login(remote,account,'test-password');
+    await checkBlocked(remote);
+    await expect(remote.locator('.document-name')).toHaveCount(0);
+    const {user} = await (await remote.request.get(url+'api/session')).json();
+    const {workspace} = await (await remote.request.get(url+'api/workspace',{headers:{'X-Moye-User':user.id}})).json();
+    expect(JSON.stringify(workspace)).not.toContain('本机实际目录');
+    expect(JSON.stringify(workspace)).not.toContain('私有手稿');
+    await expect(remote.locator('#retry-local-folder')).toBeHidden();
+  } finally { await other.close(); }
+
+  const manifest = await page.evaluate(async () => {
+    const dir = await window.showDirectoryPicker();
+    const f = await dir.getFileHandle('.moye-workspace.json');
+    const original = await (await f.getFile()).text();
+    const stream = await f.createWritable(); await stream.write('invalid'); await stream.close();
+    return original;
+  });
+  await page.reload();
+  await checkBlocked(page);
+  await page.locator('#new-document').click();
+  await page.locator('#move-document').click();
+  await expect(page.locator('.move-folder-option').filter({hasText:'我的本地手稿'}).locator('input')).toBeDisabled();
+  await page.locator('#cancel-move').click();
+  await page.getByRole('button',{name:'打开目录：我的本地手稿'}).click();
+  await page.evaluate(async original => {
+    const f = await (await window.showDirectoryPicker()).getFileHandle('.moye-workspace.json');
+    const stream = await f.createWritable(); await stream.write(original); await stream.close();
+  },manifest);
+  await page.locator('#retry-local-folder').click();
+  await expect(page.locator('.folder-unreadable')).toHaveCount(0);
+  await expect(page.locator('#new-document')).toBeEnabled();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('私有手稿');
+
+  // Losing this browser's saved handle must also keep the catalog entry visible.
+  const {user} = await (await page.request.get(url+'api/session')).json();
+  await page.evaluate(id => MoyeDirectory.preference(id,{mounts:[]}),user.id);
+  await page.reload();
+  await checkBlocked(page);
+  await page.getByRole('button',{name:'打开目录：我的本地手稿'}).click();
+  await expect(page.locator('#empty-folder-description')).toContainText('没有此目录的授权记录');
+});
+
+test('local folder paths are optional and are filled only when the browser can resolve them', async ({page,request}) => {
+  await createUser(request,'optional_local_path');
+  await page.addInitScript(() => {
+    window.pickedName = '无路径目录';
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle(window.pickedName,{create:true});
+  });
+  await login(page,'optional_local_path','test-password');
+
+  // A browser handle without a resolvable system path can still be bound and saved.
+  await page.locator('#new-folder').click();
+  await page.locator('#folder-name').fill('路径可为空');
+  await page.getByRole('radio',{name:'本地目录'}).check();
+  await expect(page.locator('label[for="local-full-path"]')).toContainText('选填');
+  await page.locator('#pick-local').click();
+  await expect(page.locator('#local-path')).toHaveText('已选择：无路径目录');
+  await expect(page.locator('#local-full-path')).toHaveValue('');
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await expect(page.getByRole('button',{name:'打开目录：路径可为空',exact:true})).toBeVisible();
+
+  // Rebinding also accepts an unresolved path.
+  await page.getByRole('button',{name:'修改目录：路径可为空',exact:true}).click();
+  await page.evaluate(() => { window.pickedName = '无路径新位置'; });
+  await page.locator('#pick-local').click();
+  await expect(page.locator('#local-full-path')).toHaveValue('');
+  await page.getByRole('radio',{name:'保留在原目录',exact:true}).check();
+  await page.locator('#save-folder').click();
+  await expect(page.locator('#app-dialog')).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole('button',{name:'打开目录：路径可为空',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'修改目录：路径可为空',exact:true}).click();
+  await expect(page.locator('.folder-location')).toContainText('尚未记录完整路径');
+  await page.locator('#cancel-folder').click();
 });

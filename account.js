@@ -4,7 +4,7 @@
   const esc = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
   const avatarURL = n => 'assets/avatars/' + String(n).padStart(2,'0') + '.png';
   const cloudPath = () => '/moye/doc/' + (user?.account || 'default') + '/';
-  let user = null, editor, source, panel, busy = false;
+  let user = null, editor, panel, busy = false;
   const hasFixedSettings = () => user?.account.toLowerCase() === 'guest';
   const guestKey = 'moye.guest';
   function guestFlag(value) {
@@ -34,15 +34,15 @@
   async function verifySession() {
     if (!user || (await api('session')).user?.id !== user.id) throw new Error('登录已失效，请下载编辑内容并重新登录。');
   }
-  async function local(handle, request) {
+  async function local(handle, request, excluded) {
     const options = {mode:'readwrite'};
     let permission = await handle.queryPermission(options);
     if (permission !== 'granted' && request) permission = await handle.requestPermission(options);
     if (permission !== 'granted') throw new Error('请授权读取和保存本地目录。');
     await verifySession();
-    const target = await MoyeDirectory.openLocal(handle);
+    const target = await MoyeDirectory.openLocal(handle, excluded);
     const save = target.save;
-    target.save = async workspace => { await verifySession(); await save(workspace); };
+    target.save = async (...args) => { await verifySession(); await save(...args); };
     return target;
   }
   function renderIdentity() {
@@ -52,7 +52,6 @@
     if (user) $('#user-avatar').src = avatarURL(user.avatar);
     $('#user-exit').textContent = user ? '退出登录' : '返回登录';
     $('#admin-entry').hidden = $('#menu-admin').hidden = !user?.admin;
-    if (source) $('#storage-footnote').textContent = '自动保存至' + (source.mode === 'cloud' ? '线上云盘目录 ' : '本地存储目录 ') + source.label;
   }
   function dialog(title, body, wide = false) {
     if (panel.open) panel.close();
@@ -187,62 +186,13 @@
     });
   }
 
-  async function activate(target, remember) {
-    editor.validate(target);
-    if (source) await editor.flush();
-    if (remember) await MoyeDirectory.preference(user.id,target.mode === 'local' ? {handle:target.handle} : {cloud:true});
-    editor.open(target);
-    source = target;
-    document.body.classList.remove('at-login');
-    renderIdentity();
-    if (panel.open) panel.close();
-  }
-  function storage() {
-    const mode = user ? source?.mode : 'browser';
-    const localMode = mode === 'local';
-    function choice(key, title, body) {
-      const current = mode === key;
-      const badge = current ? '<span class="storage-current"><span aria-hidden="true">✓</span> 当前使用</span>' : '';
-      return '<section class="storage-choice"' + (current ? ' aria-current="true"' : '') + '>' +
-        '<div class="storage-choice-title"><strong>' + title + '</strong>' + badge + '</div>' + body + '</section>';
-    }
-    if (hasFixedSettings()) {
-      const location = localMode ? source.label : cloudPath();
-      dialog('存储设置', choice(localMode ? 'local' : 'cloud', localMode ? '本地存储目录' : '线上云盘目录',
-        '<code>' + esc(location) + '</code><small>guest 账号的存储位置固定。</small>'));
-      return;
-    }
-    let html = user ? '' : choice('browser', '浏览器草稿', '<small>游客文档保存在当前浏览器。</small>');
-    html += choice('cloud', '线上云盘目录', '<code>' + esc(cloudPath()) + '</code><small>按登录账号自动分配</small>' +
-      (localMode ? '<button class="button button-outline" id="use-cloud">切换至线上云盘</button>' : ''));
-    html += choice('local', '本地存储目录', '<small>' + (localMode ? '当前目录：' + esc(source.label) : '打开电脑目录中的 Markdown 文件') + '</small>' +
-      (user ? '<button id="pick-local" class="button button-outline">选择本地目录</button>' : '') +
-      (localMode ? '<button id="reread-local" class="button button-outline">重新读取目录</button>' : ''));
-    html += '<p>' + (user ? '切换后打开目标目录已有的文档，原目录中的文档继续保留。' : '游客模式不支持目录读写。可以在浏览器中编辑和下载文档。') + '</p>';
-    dialog('存储设置',html);
-    if (!user) return;
-    if ($('#use-cloud')) $('#use-cloud').onclick = guarded(async () => { await editor.flush(); await activate(await cloud(),true); });
-    if ($('#reread-local')) $('#reread-local').onclick = guarded(async () => { await editor.flush(); await activate(await local(source.handle,true),false); });
-    $('#pick-local').onclick = guarded(async () => {
-      if (!window.showDirectoryPicker) throw new Error('本地目录读写需要桌面版 Chrome 或 Edge，并通过 HTTPS 或 localhost 打开墨页。');
-      const dir = await window.showDirectoryPicker({mode:'readwrite', id:'moye-documents'});
-      await editor.flush();
-      await activate(await local(dir,true),true);
-    });
-  }
   async function signedIn() {
     let pref;
-    try { pref = await MoyeDirectory.preference(user.id); } catch (_) { /* Cloud works independently of browser directory settings. */ }
-    if (pref?.handle) {
-      try { await activate(await local(pref.handle,false),false); return; }
-      catch (e) {
-        dialog('打开已配置的本地目录','<p>' + esc(pref.handle.name) + '</p><p>' + esc(e.message) + '</p><div class="dialog-buttons">' + (hasFixedSettings() ? '' : '<button id="restore-cloud" class="button button-outline">打开线上云盘</button>') + '<button id="restore-local" class="button button-primary">重新授权并读取</button></div>');
-        if ($('#restore-cloud')) $('#restore-cloud').onclick = guarded(async () => activate(await cloud(),true));
-        $('#restore-local').onclick = guarded(async () => activate(await local(pref.handle,true),false));
-        return;
-      }
-    }
-    await activate(await cloud(),false);
+    try { pref = await MoyeDirectory.preference(user.id); } catch (_) { /* Cloud works without IndexedDB. */ }
+    const library = await MoyeFolderStorage.open({userId:user.id, cloud:await cloud(), local, pref, fixed:hasFixedSettings()});
+    editor.open(library);
+    document.body.classList.remove('at-login');
+    renderIdentity();
   }
   async function exit() {
     if (!editor.canLeave()) return;
@@ -256,7 +206,7 @@
     location.reload();
   }
   function guest() {
-    user = source = null;
+    user = null;
     guestFlag(true);
     document.body.classList.remove('at-login');
     editor.open(null); renderIdentity();
@@ -277,7 +227,7 @@
     $('#user-button').onclick = () => setMenu($('#user-menu').hidden);
     document.addEventListener('click',event => { if (!event.target.closest('.user-controls')) setMenu(false); });
     document.addEventListener('keydown',event => { if (event.key === 'Escape' && !$('#user-menu').hidden) { setMenu(false); $('#user-button').focus(); } });
-    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#menu-storage':storage,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
+    const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
     for (const [selector,fn] of Object.entries(actions)) $(selector).onclick = guarded(async () => { setMenu(false); await fn(); });
     if (guestFlag()) return guest();
     if (location.protocol !== 'file:') {
@@ -288,5 +238,5 @@
       finally { busy = false; $('#login-form button[type=submit]').disabled = $('#guest-login').disabled = false; }
     }
   }
-  window.MoyeAccount = {start};
+  window.MoyeAccount = {start, reopen:signedIn};
 })();
