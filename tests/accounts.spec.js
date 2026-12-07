@@ -314,7 +314,7 @@ test('registration and password recovery deliver a usable password only to the m
     await page.locator('#recover-form button').click();
     await expect(page.locator('#login-error')).toContainText('请查收');
     expect(messages).toHaveLength(1);
-    const decoded = require('node:child_process').execFileSync('python3',['-c',
+    const decoded = require('node:child_process').execFileSync(require('../scripts/start-moye.cjs').findPython(),['-c',
       'import sys,email,json; from email.policy import default; m=email.message_from_bytes(sys.stdin.buffer.read(),policy=default); print(json.dumps([str(m["To"]),str(m["Subject"]),m.get_content()]))'
     ],{input:messages[0],encoding:'utf8'});
     const [to,subject,body] = JSON.parse(decoded);
