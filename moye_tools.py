@@ -15,6 +15,7 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from moye_oauth import ADMIN_PASSWORD, CONVERT, PROFILE_READ, PROFILE_WRITE, WORKSPACE_READ, WORKSPACE_WRITE
+from moye_knowledge import FEEDBACK_SCOPE, READ_SCOPE, SUBMIT_SCOPE
 from moye_storage import normalized
 
 PAGE_SIZE = Annotated[int, Field(ge=1, le=100)]
@@ -26,7 +27,7 @@ CODES = {400: 'INVALID_INPUT', 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_
          409: 'CONFLICT', 413: 'TOO_LARGE', 503: 'UNAVAILABLE'}
 
 
-def build_tools(core, oauth, storage):
+def build_tools(core, oauth, storage, knowledge):
     mcp = MCPServer('moye', title='墨页文档', version='1.5.0', website_url=oauth.base + '/',
                     instructions='操作当前墨页账号的云盘和已授权的服务器本地目录。电脑浏览器绑定的本地目录不在此服务中。',
                     token_verifier=oauth, auth=AuthSettings(issuer_url=oauth.base, resource_server_url=oauth.resource,
@@ -141,11 +142,8 @@ def build_tools(core, oauth, storage):
     def admin_reset_password(account: str, new_password: str) -> dict:
         """系统管理员直接重置指定账号的密码。需要额外改密授权，旧会话及 MCP 授权会失效。"""
         with access(ADMIN_PASSWORD) as (db, user):
-            core.require(user['admin'], 403, '仅系统管理员可以重置密码。')
             target = db.execute('SELECT id,account FROM users WHERE account=?', (account.strip(),)).fetchone()
-            core.require(target, 404, '找不到指定账号。')
-            core.set_password_hash(db, target['id'], core.new_password(new_password))
-            return {'account': target['account'], 'updated': True}
+            return core.admin_reset_password(db, user, target, new_password)
 
     def convert_html(html):
         try:
@@ -179,5 +177,50 @@ def build_tools(core, oauth, storage):
             doc = read_document(db, user, id, None, None, None)
             payload = {'id': doc['id'], 'title': doc['title'], 'text': doc['content'], 'url': doc['url']}
             return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
+
+    @mcp.tool(annotations=READ)
+    def list_knowledge_spaces() -> dict:
+        """列出此 Agent 获准读取的个人、企业与行业知识空间。"""
+        with access(READ_SCOPE) as (db, user):
+            return {'spaces': knowledge.spaces(db, user, get_access_token().client_id)}
+
+    @mcp.tool(annotations=READ)
+    def search_knowledge(query: str, space_id: str | None = None, scenario: str = '',
+                         limit: PAGE_SIZE = 20) -> dict:
+        """按问题和场景检索有效的发布知识，返回版本以及可能冲突的规则。"""
+        with access(READ_SCOPE) as (db, user):
+            return knowledge.search(db, user, query, space_id, scenario, limit, get_access_token().client_id)
+
+    @mcp.tool(annotations=READ)
+    def get_knowledge(card_id: str, version: Annotated[int, Field(ge=1, le=2**31-1)] | None = None) -> dict:
+        """读取发布版本的规则、例外、来源及引用链接。历史版本可用于追溯。"""
+        with access(READ_SCOPE) as (db, user):
+            token = get_access_token()
+            return knowledge.get(db, user, card_id, version, token.client_id,
+                                 documents=WORKSPACE_READ in token.scopes)
+
+    @mcp.tool(annotations=CREATE)
+    def submit_knowledge(space_id: str, title: str, scenario: str, summary: str,
+                         conditions: str, rule: str, exceptions: str, sources: list[dict],
+                         questions: str = '', cases: str = '', rule_key: str = '',
+                         effective_on: str = '', expires_on: str = '', related: list[dict] | None = None,
+                         card_id: str | None = None, base_version: int | None = None) -> dict:
+        """提交需人工审核的知识草稿。来源包含 title、excerpt、可选 locator，亦可传 document_id 和 document_version。"""
+        body = dict(locals())
+        body['related'] = related or []
+        with access(SUBMIT_SCOPE) as (db, user):
+            token = get_access_token()
+            if body['related']:
+                oauth.require_user(db, token, READ_SCOPE)
+            return knowledge.submit(db, user, space_id, body, token.client_id,
+                                    documents=WORKSPACE_READ in token.scopes)
+
+    @mcp.tool(annotations=CREATE)
+    def submit_feedback(card_id: str, version: Annotated[int, Field(ge=1, le=2**31-1)],
+                        outcome: Literal['accepted', 'adjusted', 'rejected', 'counterexample'],
+                        note: str, result: str = '') -> dict:
+        """对引用的发布版本提交应用反馈，记录原因和可选的实际业务结果。"""
+        with access(FEEDBACK_SCOPE) as (db, user):
+            return knowledge.feedback(db, user, card_id, version, outcome, note, result, get_access_token().client_id)
 
     return mcp

@@ -1,0 +1,37 @@
+#knowledge-view{overflow:auto;padding-bottom:2rem}
+body:has(#knowledge-view.active) .header-actions>:is(#open-file,#new-document){display:none}
+#knowledge-view h1{font-size:24px;margin:0 0 18px}
+#knowledge-view h2{font-size:16px;margin:20px 0 10px}
+#kb-controls{display:grid;gap:12px;margin-bottom:18px}
+#kb-list,.kb-inbox-group{display:grid;gap:10px}
+.kb-actions{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.kb-card{padding:15px 18px;border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow-wrap:anywhere}
+.kb-card h3{font-size:16px;margin:4px 0}
+.kb-card h3 button{color:var(--green);text-align:left;padding:0}
+.kb-card h3 button:hover{text-decoration:underline}
+.kb-card p{margin:4px 0;font-size:13px}
+.kb-card .kb-meta,.kb-meta,.kb-empty{color:var(--muted);font-size:12px}
+.kb-empty{margin:0;padding:18px;border:1px dashed var(--line);border-radius:8px}
+.kb-fields{display:grid;gap:12px}
+.kb-fields label,.kb-search-label{display:grid;gap:4px;font-size:12px;color:var(--text)}
+.kb-fields input:not([type=checkbox]),.kb-fields select,.kb-fields textarea,
+.kb-search-label input,.kb-search-label select{border:1px solid var(--line);border-radius:6px;padding:8px 10px;
+  background:var(--surface);color:var(--text);font:inherit;min-width:0;max-width:100%}
+.kb-fields textarea{min-height:64px;resize:vertical}
+.kb-fields .kb-check,.kb-detail .kb-check{display:flex;align-items:flex-start;gap:8px;color:var(--text)}
+.kb-check input{margin-top:3px;accent-color:var(--green)}
+.kb-check small{display:block;color:var(--muted)}
+.kb-evidence{display:grid;gap:8px;border:1px solid var(--line);border-radius:6px;margin:0 0 8px;padding:10px}
+.kb-evidence button{justify-self:start}
+.kb-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.kb-detail h3{font-size:13px;margin:14px 0 4px}
+.kb-detail .kb-actions{margin-top:12px}
+.kb-detail a,.kb-note{color:var(--green)}
+.kb-detail li{margin-bottom:6px}
+.kb-error{color:#ad5044}
+@media(max-width:680px){
+  #knowledge-view h1{font-size:20px}
+  #kb-search .kb-search-label{flex:1 1 130px;min-width:0}
+  #kb-search input,#kb-search select{width:100%}
+  .main-nav:has([data-view=knowledge]:not([hidden])) .nav-item{font-size:9px}
+}

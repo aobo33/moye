@@ -71,6 +71,7 @@
     $('#user-exit').textContent = user ? '退出登录' : '返回登录';
     $('#admin-entry').hidden = $('#menu-admin').hidden = !user?.admin;
     $('#user-mcp').hidden = !user;
+    MoyeKnowledge.account(user);
   }
   function dialog(title, body, wide = false) {
     if (panel.open) panel.close();
@@ -281,5 +282,5 @@
       finally { busy = false; $('#login-form button[type=submit]').disabled = $('#guest-login').disabled = false; }
     }
   }
-  window.MoyeAccount = {start, reopen:signedIn};
+  window.MoyeAccount = {start, reopen:signedIn, api};
 })();

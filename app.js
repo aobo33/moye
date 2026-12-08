@@ -1054,19 +1054,22 @@
     if (view === 'source') sourceEditor.refresh();
   }
   function setView(view) {
-    if (view === 'html-markdown') document.body.classList.remove('focus-mode');
+    if (view !== 'editor') document.body.classList.remove('focus-mode');
     currentView = view;
     const converter = view === 'html-markdown';
-    $('#editor-view').classList.toggle('active', !converter);
+    const knowledge = view === 'knowledge' || view === 'knowledge-inbox';
+    $('#editor-view').classList.toggle('active', view === 'editor');
+    $('#knowledge-view').classList.toggle('active', knowledge);
+    if (knowledge) MoyeKnowledge.show(view);
     $('#converter-view').classList.toggle('active', converter);
-    const labels = { editor: '文档编辑', 'html-markdown': 'HTML 转 Markdown' };
+    const labels = { editor: '文档编辑', 'html-markdown': 'HTML 转 Markdown', knowledge: '知识空间', 'knowledge-inbox': '待我处理' };
     $('#view-title').textContent = labels[view];
     $$('.nav-item').forEach((button) => {
       button.classList.toggle('active', button.dataset.view === view);
       if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    if (!converter) setOutput('preview');
+    if (view === 'editor') setOutput('preview');
     refreshEditors();
   }
   function insertDrawio() {
@@ -1387,6 +1390,7 @@
       <p>连接后，Agent 可在授权范围内执行以下操作。</p>
       <ul aria-label="MCP 功能清单">
         <li><strong>文档</strong>　按目录或名称查找文档，读取和创建 Markdown 文档，替换或追加正文。</li>
+        <li><strong>知识工作台</strong>　查找并引用已发布的知识，提交待审核的经验或回传使用反馈。企业和行业知识需在对应空间启用「Agent 授权」。</li>
         <li><strong>目录</strong>　查看和新建目录，新目录默认存放在云盘。</li>
         <li><strong>个人资料</strong>　查看账号，并查看或修改真实名称、邮箱和手机号。</li>
         <li><strong>格式转换</strong>　将 HTML 转成 Markdown。</li>
@@ -1798,6 +1802,19 @@
     $('#focus-button').addEventListener('click', () => { const enabled = document.body.classList.toggle('focus-mode'); $('#focus-button').setAttribute('aria-pressed', String(enabled)); refreshEditors(); });
     $('#find-button').addEventListener('click', () => { editor.cm.focus(); editor.cm.execCommand('find'); });
     $('#help-button').addEventListener('click', showHelp);
+    $('#extract-knowledge').addEventListener('click', async () => {
+      const doc = activeDoc();
+      if (!doc || !destination) return;
+      const key = storageKey(activeFolder());
+      const local = key !== 'cloud' && !key.startsWith('server:');
+      const excerpt = editor.cm.getSelection();
+      if (excerpt.length > 4000) return toast('请选择不超过 4000 字的来源摘录。', true);
+      if (local && !confirm('将知识卡中选取的摘录保存到墨页服务。要继续吗？')) return;
+      try {
+        if (!local) await flushDirectory();
+        await MoyeKnowledge.fromDocument({title:doc.title, excerpt, document_id:local ? '' : doc.id});
+      } catch (error) { toast(error.message, true); }
+    });
     $('#theme-button').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persist(); });
     const folderSubmitting = () => Boolean($('#app-dialog #folder-form[inert]'));
     $('#app-dialog').addEventListener('cancel', event => { if (folderSubmitting()) event.preventDefault(); });
@@ -1905,6 +1922,7 @@
     persist();
     refreshEditors();
   }
+  MoyeKnowledge.setup({navigate:setView, dialog:showDialog, toast});
   MoyeAccount.start({
     open: openWorkspace, toast,
     flush: async () => {

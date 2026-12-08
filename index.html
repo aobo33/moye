@@ -33,6 +33,8 @@
 <script defer src="assets/drawio.js"></script>
   <script defer src="assets/html-conversion.js"></script>
   <script defer src="assets/welcome.js"></script>
+  <link rel="stylesheet" href="assets/knowledge.css">
+  <script defer src="assets/knowledge.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body class="at-login">
@@ -70,6 +72,8 @@
     <nav class="main-nav">
       <button class="nav-item active" data-view="editor" title="文档编辑" aria-label="文档编辑"><span data-icon="edit"></span><span class="nav-label">文档编辑</span><span class="nav-tag">MD</span></button>
       <button class="nav-item" data-view="html-markdown" title="HTML 转 Markdown" aria-label="HTML 转 Markdown"><span data-icon="convert"></span><span class="nav-label">HTML 转 Markdown</span></button>
+      <button class="nav-item" data-view="knowledge" aria-label="知识空间" data-knowledge-account hidden><span data-icon="folder"></span><span class="nav-label">知识空间</span></button>
+      <button class="nav-item" data-view="knowledge-inbox" aria-label="待我处理" data-knowledge-account hidden><span data-icon="check"></span><span class="nav-label">待我处理</span></button>
     </nav>
     <div id="document-library" class="document-library" aria-label="我的文档目录">
       <div class="library-mobile-heading"><strong>我的文档</strong><button id="close-library" class="icon-button" aria-label="关闭文档目录"><span data-icon="close"></span></button></div>
@@ -91,7 +95,7 @@
         <div class="empty-folder-view"><span class="empty-folder-icon" data-icon="folder"></span><h1 id="empty-folder-title">这个目录还没有文档</h1><p id="empty-folder-description"></p><button id="retry-local-folder" class="button button-outline" hidden>重新授权并读取</button><button id="empty-new-document" class="button button-primary"><span data-icon="plus"></span>新建文档</button></div>
         <div class="document-top">
           <div class="document-title-wrap"><span class="file-badge" data-icon="file"></span><div><label class="sr-only" for="document-title">文档名称</label><input id="document-title" value="欢迎使用墨页" maxlength="100" spellcheck="false"><div class="document-meta"><span id="save-status" role="status">正在加载…</span><button id="retry-save" class="text-button" hidden>重试保存</button><span>·</span><span id="document-folder">默认目录</span></div></div></div>
-          <div class="document-actions"><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>下载md文件</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button></div>
+          <div class="document-actions"><button class="button button-plain" id="extract-knowledge" data-knowledge-account hidden>提炼为知识卡</button><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>下载md文件</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button></div>
         </div>
         <div class="editor-card">
           <div class="format-toolbar" role="toolbar" aria-label="Markdown 格式工具">
@@ -130,6 +134,23 @@
         <div class="conversion-note"><span data-icon="info"></span><span>支持常用文本格式和表格；合并单元格会展开并重复内容，网页样式与交互不会转换。</span></div>
         <div class="converter-card"><div class="converter-toolbar"><div><strong>HTML 输入</strong><button class="text-button" id="html-example">载入示例</button><button class="text-button" id="clear-html">清空</button></div><div><strong>Markdown 结果</strong><button class="text-button" id="copy-markdown"><span data-icon="copy"></span>复制</button><button class="text-button" id="download-converted"><span data-icon="download"></span>下载 .md</button></div></div><div class="converter-editors"><div id="html-input"><textarea aria-label="待转换的 HTML"></textarea></div><div id="converted-markdown"><textarea aria-label="转换后的 Markdown"></textarea></div></div><div class="converter-bottom"><span id="conversion-status" role="status">输入 HTML 后自动转换</span><div><button class="button button-plain" id="convert-html"><span data-icon="convert"></span>立即转换</button><button class="button button-primary" id="use-converted">在编辑器中打开<span data-icon="arrow"></span></button></div></div></div>
         <p class="converter-tip"><span data-icon="shield"></span>转换全部在本地完成。脚本、嵌入页面及危险链接会被移除。</p>
+      </section>
+      <section id="knowledge-view" class="view" aria-labelledby="kb-heading">
+        <h1 id="kb-heading">知识空间</h1>
+        <div id="kb-controls">
+          <form id="kb-search" class="kb-actions">
+            <label class="kb-search-label"><span>空间</span><select id="kb-space" aria-label="知识空间"></select></label>
+            <label class="kb-search-label"><span>业务问题</span><input id="kb-query" maxlength="400" placeholder="例如：销量突增，是否提高补货量？"></label>
+            <label class="kb-search-label"><span>适用场景</span><input id="kb-scenario" maxlength="100" placeholder="例如：采购补货"></label>
+            <button class="button button-primary">搜索</button>
+          </form>
+          <div class="kb-actions">
+            <div id="kb-space-actions"></div>
+            <button id="kb-new-space" class="button button-outline">新建知识空间</button>
+            <button id="kb-import" class="button button-outline">导入行业知识包</button>
+          </div>
+        </div>
+        <div id="kb-list" aria-live="polite"></div>
       </section>
     </main>
   </div>

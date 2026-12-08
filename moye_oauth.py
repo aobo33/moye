@@ -17,13 +17,21 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, RedirectResponse
 
+from moye_knowledge import FEEDBACK_SCOPE, READ_SCOPE, SUBMIT_SCOPE
+
 WORKSPACE_READ = 'workspace:read'
 WORKSPACE_WRITE = 'workspace:write'
 PROFILE_READ = 'profile:read'
 PROFILE_WRITE = 'profile:write'
 CONVERT = 'convert'
 ADMIN_PASSWORD = 'admin:password'
+SKILL_CLIENT = 'moye-knowledge-skill'
+SKILL_CLIENT_NAME = '墨页知识'
+SKILL_PASSWORD_REQUEST = 'skill:password-request'
 SCOPE_LABELS = {
+    READ_SCOPE: '查看已发布的知识卡片',
+    SUBMIT_SCOPE: '提交待审核的知识卡片',
+    FEEDBACK_SCOPE: '提交知识应用反馈',
     WORKSPACE_READ: '查看目录和文档',
     WORKSPACE_WRITE: '新增目录、创建和修改文档',
     PROFILE_READ: '查看个人资料',
@@ -101,6 +109,8 @@ class OAuth:
         self.login_fields = fields.replace(recovery, '', 1)
         self.clients = {}
         for client_id, metadata in config.get('oauth_clients', {}).items():
+            if client_id == SKILL_CLIENT:
+                raise ValueError('墨页知识的客户端标识由服务端保留。')
             client = OAuthClientInformationFull.model_validate({**metadata, 'client_id': client_id})
             self.validate_client(client)
             self.clients[client_id] = client
@@ -119,6 +129,9 @@ class OAuth:
             raise RegistrationError('invalid_client_metadata', '客户端必须使用授权码流程。')
 
     async def get_client(self, client_id):
+        if client_id == SKILL_CLIENT:
+            return OAuthClientInformationFull(client_id=SKILL_CLIENT, client_name=SKILL_CLIENT_NAME,
+                                              token_endpoint_auth_method='none', grant_types=['refresh_token'])
         if client_id in self.clients:
             return self.clients[client_id]
         with self.core.database() as db:
@@ -151,6 +164,8 @@ class OAuth:
         return [scope for scope in requested if scope != ADMIN_PASSWORD]
 
     async def authorize(self, client, params):
+        if client.client_id == SKILL_CLIENT:
+            raise AuthorizeError('unauthorized_client', '墨页知识使用设备授权流程。')
         if params.resource not in (None, self.resource):
             raise AuthorizeError('invalid_target', '授权目标不是此墨页 MCP 服务。')
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}', params.code_challenge):
@@ -309,7 +324,7 @@ class OAuth:
 
     def _valid_user(self, db, uid, scopes):
         user = db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone()
-        if user and (ADMIN_PASSWORD not in scopes or user['admin']) and (
+        if user and (not {ADMIN_PASSWORD, SKILL_PASSWORD_REQUEST}.intersection(scopes) or user['admin']) and (
                 PROFILE_WRITE not in scopes or user['account'].lower() != 'guest'):
             return user
         return None
@@ -367,8 +382,13 @@ class OAuth:
 
     async def revoke_token(self, token):
         with self.core.LOCK, self.core.database() as db, db:
-            db.execute('DELETE FROM oauth_tokens WHERE grant_id IN (SELECT grant_id FROM oauth_tokens WHERE key=?)',
-                       (self.core.token_key(token.token),))
+            row = db.execute('SELECT uid,client,grant_id FROM oauth_tokens WHERE key=?',
+                             (self.core.token_key(token.token),)).fetchone()
+            if row:
+                db.execute('DELETE FROM oauth_tokens WHERE grant_id=?', (row['grant_id'],))
+                db.execute('''DELETE FROM knowledge_clients WHERE uid=? AND client=? AND NOT EXISTS (
+                    SELECT 1 FROM oauth_tokens t WHERE t.uid=knowledge_clients.uid
+                    AND t.client=knowledge_clients.client AND t.expires>?)''', (row['uid'], row['client'], time.time()))
 
     def require_user(self, db, token, scope):
         row = self._token(db, token.token, 'access') if token else None
