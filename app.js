@@ -46,6 +46,7 @@
     table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
     minus: '<path d="M4 12h16"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+    contract: '<path d="M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5"/>',
     expand: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
     copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v12h5"/>',
     shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-6"/>',
@@ -89,6 +90,8 @@
   let conversionDirty = false;
   let syncScroll = true;
   let outlineScrollTop = null;
+  let previewFullscreen = false;
+  let outlineWasCollapsed = false;
   let isSwitching = false;
   let importedHTMLName = '';
 
@@ -301,7 +304,12 @@
     const folder = state.folders.find((item) => item.id === (doc ? doc.folderId : state.activeFolderId));
     const failed = unreadable(folder);
     for (const id of ['#new-document','#sidebar-new','#empty-new-document','#open-file']) $(id).disabled = failed;
+    $('#empty-new-document').hidden = failed;
+    $('#unreadable-folder').hidden = !failed;
+    $('#unreadable-folder bdi').textContent = failed ? folder.name : '';
     $('#retry-local-folder').hidden = !failed || !destination.canRetry(folder);
+    const canReconnect = failed && destination.canReconnect(folder) && !!window.showDirectoryPicker;
+    $('#reconnect-local-folder').hidden = !canReconnect;
     $('#retry-save').textContent = failed ? '重新读取目录' : '重试保存';
     if (doc && failed) $('#retry-save').hidden = false;
     $('.empty-folder-icon').innerHTML = icon(failed ? 'drive-error' : 'folder');
@@ -311,7 +319,9 @@
     $('#document-folder').title = folder ? '所在目录：' + folder.name : '';
     $('#editor-view').classList.toggle('no-document', !doc);
     $('#empty-folder-title').textContent = failed ? '本地目录读取失败' : folder ? '这个目录还没有文档' : '从一个目录开始';
-    $('#empty-folder-description').textContent = failed ? folder.name + ' · ' + destination.failure(folder) : folder ? '在「' + folder.name + '」中新建文档，或将其它文档移入此目录。' : '点击左侧「新增目录」，开始整理你的文字。';
+    $('#empty-folder-description').textContent = canReconnect ? '当前浏览器没有此目录的授权记录。请选择原来的本机文件夹。' :
+      failed ? destination.failure(folder) :
+      folder ? '在「' + folder.name + '」中新建文档，或将其它文档移入此目录。' : '点击左侧「新增目录」，开始整理你的文字。';
   }
   async function checkFolderRead(folder) {
     const library = destination;
@@ -375,6 +385,7 @@
     if (unreadable(activeFolder())) { toast('本地目录读取失败，无法添加文档。',true); return; }
     const doc = newRecord(title, content, state.activeFolderId);
     state.documents.unshift(doc);
+    setPanelCollapsed('markdown', false);
     selectDocument(doc.id);
     editor.cm.focus();
     return doc;
@@ -603,7 +614,7 @@
       if (currentView === 'html-markdown') {
         htmlInput.refresh(); markdownOutput.refresh();
       } else {
-        editor.resize(); editor.cm.refresh();
+        if ($('#markdown-pane').offsetWidth) { editor.resize(); editor.cm.refresh(); }
         if (outputView === 'source') sourceEditor.refresh();
       }
     });
@@ -632,6 +643,7 @@
     preview.dataset.documentId = documentId;
     fragment.querySelectorAll('img').forEach((img) => {
       if (preview.id === 'markdown-preview') {
+        img.inert = previewFullscreen;
         img.tabIndex = 0;
         const isDrawio = img.dataset.type === 'drawio';
         img.classList.toggle('drawio-image', isDrawio);
@@ -649,7 +661,7 @@
         const load = document.createElement('button');
         load.textContent = '加载外部图片';
         load.title = '将请求图片所在网站：' + src;
-        load.addEventListener('click', () => { approved.add(src); img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
+        load.addEventListener('click', () => { approved.add(src); img.inert = previewFullscreen; img.referrerPolicy = 'no-referrer'; placeholder.replaceWith(img); });
         placeholder.append(load);
       } else {
         const hint = document.createElement('span');
@@ -974,7 +986,7 @@
         setOutput('preview');
         const preview = $('#markdown-preview');
         const cm = editor.cm;
-        if (Number.isInteger(line) && line >= 0 && line < cm.lineCount()) {
+        if ($('#markdown-pane').offsetWidth && Number.isInteger(line) && line >= 0 && line < cm.lineCount()) {
           cm.scrollTo(null, cm.heightAtLine(line, 'local'));
           outlineScrollTop = cm.getScrollInfo().top;
         }
@@ -1028,7 +1040,7 @@
     }
   }
   function syncPreview() {
-    if (!syncScroll || currentView === 'html-markdown') return;
+    if (!syncScroll || currentView !== 'editor' || !$('#markdown-pane').offsetWidth) return;
     const info = editor.cm.getScrollInfo();
     if (outlineScrollTop !== null) {
       const jumped = info.top === outlineScrollTop;
@@ -1049,24 +1061,69 @@
     outputView = view;
     $('#preview-tab').setAttribute('aria-selected', String(view === 'preview'));
     $('#source-tab').setAttribute('aria-selected', String(view === 'source'));
+    $('#preview-fullscreen').hidden = view !== 'preview';
     $('#markdown-preview').hidden = view !== 'preview';
     $('#html-output').hidden = view !== 'source';
     if (view === 'source') sourceEditor.refresh();
   }
+  const panelLabels = {sidebar:'左侧导航', markdown:' Markdown 源码', output:' HTML 面板'};
+  function setPanelCollapsed(panel, collapsed) {
+    const button = $('#' + panel + '-toggle');
+    document.body.classList.toggle(panel + '-collapsed', collapsed);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.title = (collapsed ? '展开' : '收起') + panelLabels[panel];
+    button.setAttribute('aria-label', button.title);
+  }
+  function setOutlineCollapsed(collapsed) {
+    $('#document-outline').classList.toggle('collapsed', collapsed);
+    const toggle = $('#outline-toggle');
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.title = collapsed ? '展开文档目录' : '收起文档目录';
+    toggle.setAttribute('aria-label', toggle.title);
+    $('#outline-list').hidden = collapsed;
+  }
+  function setPreviewFullscreen(enabled) {
+    if (previewFullscreen === enabled) return;
+    previewFullscreen = enabled;
+    const area = $('.editor-body');
+    const button = $('#preview-fullscreen');
+    if (enabled) {
+      MoyeImages.close();
+      outlineWasCollapsed = $('#outline-list').hidden;
+    }
+    setOutlineCollapsed(enabled ? false : outlineWasCollapsed);
+    document.body.classList.toggle('preview-fullscreen', enabled);
+    for (const img of $$('#markdown-preview img')) img.inert = enabled;
+    button.title = enabled ? '退出全屏（Esc）' : '全屏预览';
+    button.setAttribute('aria-label', enabled ? '退出全屏' : '全屏预览');
+    button.setAttribute('aria-pressed', String(enabled));
+    button.innerHTML = icon(enabled ? 'contract' : 'expand');
+    button.focus({preventScroll:true});
+    // Keep the viewport layout when native fullscreen is unavailable or denied.
+    if (enabled && document.fullscreenEnabled) {
+      area.requestFullscreen().catch(() => {});
+    } else if (!enabled && document.fullscreenElement === area) {
+      document.exitFullscreen().catch(() => {});
+    }
+    refreshEditors();
+  }
   function setView(view) {
-    if (view === 'html-markdown') document.body.classList.remove('focus-mode');
+    if (view !== 'editor') document.body.classList.remove('focus-mode');
     currentView = view;
     const converter = view === 'html-markdown';
-    $('#editor-view').classList.toggle('active', !converter);
+    const knowledge = view === 'knowledge' || view === 'knowledge-inbox';
+    $('#editor-view').classList.toggle('active', view === 'editor');
+    $('#knowledge-view').classList.toggle('active', knowledge);
+    if (knowledge) MoyeKnowledge.show(view);
     $('#converter-view').classList.toggle('active', converter);
-    const labels = { editor: '文档编辑', 'html-markdown': 'HTML 转 Markdown' };
+    const labels = { editor: '文档编辑', 'html-markdown': 'HTML 转 Markdown', knowledge: '知识库', 'knowledge-inbox': '待我处理' };
     $('#view-title').textContent = labels[view];
     $$('.nav-item').forEach((button) => {
       button.classList.toggle('active', button.dataset.view === view);
       if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    if (!converter) setOutput('preview');
+    if (view === 'editor') setOutput('preview');
     refreshEditors();
   }
   function insertDrawio() {
@@ -1378,6 +1435,23 @@
     dialog.showModal();
     if (setup) setup();
   }
+  async function collectDocument(doc, selection = '', target) {
+    if (!doc || !destination) return;
+    const folder = state.folders.find(item => item.id === doc.folderId);
+    const key = storageKey(folder);
+    const local = key !== 'cloud' && !key.startsWith('server:');
+    const content = selection || doc.content;
+    if (!content.trim()) return toast('请先输入要收录的正文。', true);
+    if (unreadable(folder)) return toast('此目录在当前设备无法读取。', true);
+    if (local && !confirm('将所选正文及来源标题复制到墨页知识库，继续吗？')) return;
+    const line = selection ? editor.cm.getCursor('from').line + 1 : 1;
+    try {
+      if (!local) await flushDirectory();
+      await MoyeKnowledge.fromDocument({title:doc.title, excerpt:content.trim().slice(0, 4000),
+        locator:selection ? '选段 · 第 ' + line + ' 行' : '整篇文档', document_id:local ? '' : doc.id}, content, target);
+    } catch (error) { toast(error.message, true); }
+  }
+
   function showHelp() {
     const offline = location.protocol === 'file:';
     const mcpUrl = offline ? 'http://127.0.0.1:8765/moye/mcp' : new URL('mcp', location.href).href;
@@ -1387,6 +1461,7 @@
       <p>连接后，Agent 可在授权范围内执行以下操作。</p>
       <ul aria-label="MCP 功能清单">
         <li><strong>文档</strong>　按目录或名称查找文档，读取和创建 Markdown 文档，替换或追加正文。</li>
+        <li><strong>知识工作台</strong>　查找并引用已发布的知识，提交待审核的经验或回传使用反馈。在「知识库 → 连接 AI」查看 MCP 地址、授权范围，并试问业务问题。</li>
         <li><strong>目录</strong>　查看和新建目录，新目录默认存放在云盘。</li>
         <li><strong>个人资料</strong>　查看账号，并查看或修改真实名称、邮箱和手机号。</li>
         <li><strong>格式转换</strong>　将 HTML 转成 Markdown。</li>
@@ -1671,6 +1746,24 @@
       } catch (error) { toast(error.message,true); }
       finally { button.disabled = false; }
     });
+    $('#reconnect-local-folder').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      const folder = activeFolder();
+      const library = destination;
+      if (!library?.canReconnect(folder)) return;
+      button.disabled = true;
+      try {
+        const handle = await window.showDirectoryPicker({mode:'readwrite', id:'moye-documents'});
+        if (destination !== library) return;
+        await flushDirectory();
+        if (destination !== library) return;
+        await library.reconnect(folder, handle);
+        await MoyeAccount.reopen();
+        toast('已重新关联本地目录');
+      } catch (error) {
+        if (error.name !== 'AbortError') toast(error.message, true);
+      } finally { button.disabled = false; }
+    });
     $('#new-folder').addEventListener('click', () => showFolderForm());
     $('#move-document').addEventListener('click', () => { if (activeDoc()) showMoveDocument(activeDoc().id); });
     $('#mobile-library-button').addEventListener('click', () => setLibraryOpen(!document.body.classList.contains('library-open')));
@@ -1763,32 +1856,29 @@
       format('heading', Number(event.target.value));
       event.target.value = '';
     });
-    for (const [id, className, label] of [
-      ['sidebar-toggle', 'sidebar-collapsed', '左侧导航'],
-      ['output-toggle', 'output-collapsed', ' HTML 面板']
-    ]) {
-      const button = document.getElementById(id);
-      button.addEventListener('click', () => {
-        const collapsed = document.body.classList.toggle(className);
-        button.setAttribute('aria-expanded', String(!collapsed));
-        button.title = (collapsed ? '展开' : '收起') + label;
-        button.setAttribute('aria-label', button.title);
+    for (const panel of Object.keys(panelLabels)) {
+      $('#' + panel + '-toggle').addEventListener('click', () => {
+        const collapse = !document.body.classList.contains(panel + '-collapsed');
+        if (collapse && panel !== 'sidebar') {
+          setPanelCollapsed(panel === 'markdown' ? 'output' : 'markdown', false);
+          MoyeImages.close();
+        }
+        setPanelCollapsed(panel, collapse);
         refreshEditors();
       });
     }
-    $('#outline-toggle').addEventListener('click', event => {
-      const collapsed = $('#document-outline').classList.toggle('collapsed');
-      const toggle = event.currentTarget;
-      toggle.setAttribute('aria-expanded', String(!collapsed));
-      toggle.title = collapsed ? '展开文档目录' : '收起文档目录';
-      toggle.setAttribute('aria-label', toggle.title);
-      $('#outline-list').hidden = collapsed;
+    $('#outline-toggle').addEventListener('click', () => {
+      setOutlineCollapsed(!$('#outline-list').hidden);
       refreshEditors();
+    });
+    $('#preview-fullscreen').addEventListener('click', () => setPreviewFullscreen(!previewFullscreen));
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement) setPreviewFullscreen(false);
     });
     $('#preview-tab').addEventListener('click', () => setOutput('preview'));
     $('#source-tab').addEventListener('click', () => setOutput('source'));
     $('.preview-tabs').addEventListener('keydown', (event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      if (previewFullscreen || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 'preview' : event.key === 'End' ? 'source' : (outputView === 'preview' ? 'source' : 'preview');
       setOutput(next); $(next === 'preview' ? '#preview-tab' : '#source-tab').focus();
@@ -1798,6 +1888,7 @@
     $('#focus-button').addEventListener('click', () => { const enabled = document.body.classList.toggle('focus-mode'); $('#focus-button').setAttribute('aria-pressed', String(enabled)); refreshEditors(); });
     $('#find-button').addEventListener('click', () => { editor.cm.focus(); editor.cm.execCommand('find'); });
     $('#help-button').addEventListener('click', showHelp);
+    $('#extract-knowledge').onclick = () => collectDocument(activeDoc(), editor.cm.getSelection());
     $('#theme-button').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persist(); });
     const folderSubmitting = () => Boolean($('#app-dialog #folder-form[inert]'));
     $('#app-dialog').addEventListener('cancel', event => { if (folderSubmitting()) event.preventDefault(); });
@@ -1834,6 +1925,7 @@
         if (currentView === 'html-markdown') { const result = convertHTML(); if (result.trim()) { download(result, filename(importedHTMLName || '转换后的文档', '.md'), 'text/markdown'); conversionDirty = false; } }
         else saveMarkdown();
       }
+      if (event.key === 'Escape' && previewFullscreen) { setPreviewFullscreen(false); return; }
       if (event.key === 'Escape' && document.body.classList.contains('focus-mode')) { document.body.classList.remove('focus-mode'); $('#focus-button').setAttribute('aria-pressed', 'false'); refreshEditors(); }
       if (event.key === 'Escape' && !$('#app-dialog').open && document.body.classList.contains('library-open')) { setLibraryOpen(false); $('#mobile-library-button').focus(); }
     });
@@ -1905,6 +1997,11 @@
     persist();
     refreshEditors();
   }
+  MoyeKnowledge.setup({navigate:setView, dialog:showDialog, toast,
+    documents:() => state.documents.filter(doc => !unreadable(state.folders.find(f => f.id === doc.folderId)))
+      .map(doc => ({id:doc.id,title:doc.title,folder:state.folders.find(f => f.id === doc.folderId)?.name})),
+    collect:(id, target) => collectDocument(state.documents.find(doc => doc.id === id), '', target),
+    markdown:text => markdownFragment(marked.parse(text, {gfm:true,breaks:true}))});
   MoyeAccount.start({
     open: openWorkspace, toast,
     flush: async () => {

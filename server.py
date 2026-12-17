@@ -58,6 +58,7 @@ def new_password(value):
 
 
 def initialize():
+    from moye_knowledge import SCHEMA, initialize_search
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / 'doc').mkdir(exist_ok=True)
     (DATA / 'versions').mkdir(exist_ok=True)
@@ -78,10 +79,19 @@ def initialize():
                 resource TEXT NOT NULL, scopes TEXT NOT NULL, expires INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS oauth_token_user ON oauth_tokens(uid);
             CREATE INDEX IF NOT EXISTS oauth_token_grant ON oauth_tokens(grant_id);
+            CREATE TABLE IF NOT EXISTS skill_device_grants (device_key TEXT PRIMARY KEY,
+                user_key TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, expires INTEGER NOT NULL,
+                interval INTEGER NOT NULL, next_poll INTEGER NOT NULL, csrf TEXT,
+                state TEXT NOT NULL, uid TEXT);
+            CREATE TABLE IF NOT EXISTS skill_password_requests (browser_key TEXT PRIMARY KEY,
+                status_key TEXT UNIQUE NOT NULL, uid TEXT NOT NULL, grant_id TEXT NOT NULL,
+                target_uid TEXT NOT NULL, expires INTEGER NOT NULL, csrf TEXT, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS server_folders (id TEXT PRIMARY KEY, uid TEXT NOT NULL,
                 root TEXT NOT NULL, name TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS server_folders_user ON server_folders(uid);
         """)
+        db.executescript(SCHEMA)
+        initialize_search(db)
         if not db.execute('SELECT 1 FROM users WHERE admin=1').fetchone():
             initial = os.environ.get('MOYE_INITIAL_ADMIN_PASSWORD')
             if initial is None and sys.stdin.isatty():
@@ -133,12 +143,23 @@ def public_user(user):
 def revoke_authorizations(db, user_id):
     db.execute('DELETE FROM oauth_tokens WHERE uid=?', (user_id,))
     db.execute('DELETE FROM oauth_codes WHERE uid=?', (user_id,))
+    db.execute('DELETE FROM skill_device_grants WHERE uid=?', (user_id,))
+    db.execute('DELETE FROM knowledge_clients WHERE uid=?', (user_id,))
+    db.execute('DELETE FROM knowledge_client_filters WHERE uid=?', (user_id,))
+    db.execute("DELETE FROM oauth_flows WHERE json_extract(params,'$.library_user')=?", (user_id,))
 
 
 def set_password_hash(db, user_id, password_hash, keep_session=''):
     db.execute('UPDATE users SET hash=? WHERE id=?', (password_hash, user_id))
     db.execute('DELETE FROM sessions WHERE uid=? AND token<>?', (user_id, keep_session))
     revoke_authorizations(db, user_id)
+
+
+def admin_reset_password(db, user, target, password):
+    require(user['admin'], 403, '仅系统管理员可以重置密码。')
+    require(target, 404, '找不到指定账号。')
+    set_password_hash(db, target['id'], new_password(password))
+    return {'account': target['account'], 'updated': True}
 
 
 def update_profile(db, user, fields):
@@ -315,6 +336,20 @@ def cloud_put(user, body):
     return workspace_put(DATA / 'doc' / user['account'], DATA / 'versions' / user['id'], body)
 
 
+def replace_symlink(link, current, versions):
+    if os.name != 'nt' or not current.is_symlink():
+        os.replace(link, current)
+        return
+    backup = versions / ('prev-' + uuid.uuid4().hex)
+    current.rename(backup)
+    try:
+        link.rename(current)
+    except BaseException:
+        backup.rename(current)
+        raise
+    backup.unlink(missing_ok=True)
+
+
 def workspace_put(current, versions, body):
     previous = current.resolve() if current.is_symlink() else None
     require(previous is None or previous.parent == versions.resolve(), 500, '存储索引的位置无效。')
@@ -340,8 +375,8 @@ def workspace_put(current, versions, body):
             (generation / name).write_bytes(doc.pop('content').encode('utf-8'))
             doc['file'] = name
         (generation / '.workspace.json').write_text(json.dumps(w, ensure_ascii=False), 'utf-8')
-        link.symlink_to(os.path.relpath(generation, current.parent))
-        os.replace(link, current)
+        link.symlink_to(os.path.relpath(generation, current.parent), target_is_directory=True)
+        replace_symlink(link, current, versions)
     except BaseException:
         link.unlink(missing_ok=True)
         shutil.rmtree(generation, ignore_errors=True)
@@ -371,13 +406,15 @@ def create_welcome_workspace(user):
 
 
 class WebAPI:
-    def __init__(self, request, base_url, storage):
+    def __init__(self, request, base_url, storage, knowledge):
         self.command = request.method
         self.headers = request.headers
         self.client_ip = request.client.host if request.client else 'unknown'
         self.secure = base_url.startswith('https://')
         self.cookie = None
         self.storage = storage
+        self.knowledge = knowledge
+        self.query = request.query_params
 
     def set_cookie(self, token, age):
         secure = '; Secure' if self.secure else ''
@@ -405,6 +442,8 @@ class WebAPI:
             return {'user': public_user(user)}
         require(session, 401, '登录已失效，请重新登录。')
         require(self.headers.get('X-Moye-User') == session['id'], 403, '登录账号已变更，请重新打开编辑器。')
+        if route.startswith('knowledge/'):
+            return self.knowledge.api(db, session, route.removeprefix('knowledge/'), method, b, self.query)
         if (method, route) == ('POST', 'logout'):
             db.execute('DELETE FROM sessions WHERE token=?', (token,))
             self.set_cookie('', 0)
@@ -417,7 +456,9 @@ class WebAPI:
             return {'user': update_profile(db, session, b)}
         if (method, route) == ('GET', 'mcp-connections'):
             return {'connections': [dict(row) for row in db.execute(
-                """SELECT t.client AS client_id, json_extract(c.metadata,'$.client_name') AS client_name,
+                """SELECT t.client AS client_id,
+                   CASE WHEN t.client='moye-knowledge-skill' THEN '墨页知识'
+                   ELSE json_extract(c.metadata,'$.client_name') END AS client_name,
                    MAX(t.expires) AS expires_at FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.id=t.client
                    WHERE t.uid=? AND t.expires>? GROUP BY t.client""",
                 (session['id'], now))]}
@@ -426,6 +467,12 @@ class WebAPI:
             require(isinstance(client, str), 400, '缺少客户端标识。')
             db.execute('DELETE FROM oauth_tokens WHERE uid=? AND client=?', (session['id'], client))
             db.execute("DELETE FROM oauth_codes WHERE uid=? AND json_extract(params,'$.client_id')=?", (session['id'], client))
+            db.execute('DELETE FROM knowledge_clients WHERE uid=? AND client=?', (session['id'], client))
+            db.execute('DELETE FROM knowledge_client_filters WHERE uid=? AND client=?', (session['id'], client))
+            db.execute("DELETE FROM oauth_flows WHERE client=? AND json_extract(params,'$.library_user')=?",
+                       (client, session['id']))
+            if client == 'moye-knowledge-skill':
+                db.execute('DELETE FROM skill_device_grants WHERE uid=?', (session['id'],))
             return {}
         if (method, route) == ('GET', 'server-folders'):
             return {'folders': self.storage.local_folders(db, session)}

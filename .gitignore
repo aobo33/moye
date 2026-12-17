@@ -16,3 +16,6 @@ __pycache__/
 /deploy/
 /docs/*aliyun*
 /docs/*阿里云*
+
+# Generated Skill packages.
+/dist/

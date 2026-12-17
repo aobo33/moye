@@ -17,13 +17,21 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, RedirectResponse
 
+from moye_knowledge import FEEDBACK_SCOPE, READ_SCOPE, SUBMIT_SCOPE
+
 WORKSPACE_READ = 'workspace:read'
 WORKSPACE_WRITE = 'workspace:write'
 PROFILE_READ = 'profile:read'
 PROFILE_WRITE = 'profile:write'
 CONVERT = 'convert'
 ADMIN_PASSWORD = 'admin:password'
+SKILL_CLIENT = 'moye-knowledge-skill'
+SKILL_CLIENT_NAME = '墨页知识'
+SKILL_PASSWORD_REQUEST = 'skill:password-request'
 SCOPE_LABELS = {
+    READ_SCOPE: '查看已发布的知识卡片',
+    SUBMIT_SCOPE: '提交待审核的知识卡片',
+    FEEDBACK_SCOPE: '提交知识应用反馈',
     WORKSPACE_READ: '查看目录和文档',
     WORKSPACE_WRITE: '新增目录、创建和修改文档',
     PROFILE_READ: '查看个人资料',
@@ -31,7 +39,7 @@ SCOPE_LABELS = {
     CONVERT: 'HTML 转 Markdown',
     ADMIN_PASSWORD: '管理员重置账号密码',
 }
-DEFAULT_SCOPES = [WORKSPACE_READ, WORKSPACE_WRITE, PROFILE_READ, PROFILE_WRITE, CONVERT]
+DEFAULT_SCOPES = [WORKSPACE_READ, WORKSPACE_WRITE, PROFILE_READ, PROFILE_WRITE, CONVERT, READ_SCOPE]
 ACCESS_SECONDS = 15 * 60
 REFRESH_SECONDS = 30 * 24 * 60 * 60
 FLOW_SECONDS = 10 * 60
@@ -101,6 +109,8 @@ class OAuth:
         self.login_fields = fields.replace(recovery, '', 1)
         self.clients = {}
         for client_id, metadata in config.get('oauth_clients', {}).items():
+            if client_id == SKILL_CLIENT:
+                raise ValueError('墨页知识的客户端标识由服务端保留。')
             client = OAuthClientInformationFull.model_validate({**metadata, 'client_id': client_id})
             self.validate_client(client)
             self.clients[client_id] = client
@@ -119,6 +129,9 @@ class OAuth:
             raise RegistrationError('invalid_client_metadata', '客户端必须使用授权码流程。')
 
     async def get_client(self, client_id):
+        if client_id == SKILL_CLIENT:
+            return OAuthClientInformationFull(client_id=SKILL_CLIENT, client_name=SKILL_CLIENT_NAME,
+                                              token_endpoint_auth_method='none', grant_types=['refresh_token'])
         if client_id in self.clients:
             return self.clients[client_id]
         with self.core.database() as db:
@@ -151,6 +164,8 @@ class OAuth:
         return [scope for scope in requested if scope != ADMIN_PASSWORD]
 
     async def authorize(self, client, params):
+        if client.client_id == SKILL_CLIENT:
+            raise AuthorizeError('unauthorized_client', '墨页知识使用设备授权流程。')
         if params.resource not in (None, self.resource):
             raise AuthorizeError('invalid_target', '授权目标不是此墨页 MCP 服务。')
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}', params.code_challenge):
@@ -202,19 +217,43 @@ class OAuth:
                     return self._callback(params, error='access_denied')
                 self.core.require(form.get('decision') == 'approve', 400, '请选择是否授权。')
                 try:
-                    shown_user = json.loads(record['params']).get('consent_user')
+                    user = None
+                    saved = json.loads(record['params'])
+                    verified = saved.get('library_user')
+                    shown_user = saved.get('consent_user')
                     if shown_user:
                         self.core.require(session and session['id'] == shown_user, 403, '登录账号已变更，请重新确认授权。')
                         user = session
+                    elif verified:
+                        user = db.execute('SELECT * FROM users WHERE id=?', (verified,)).fetchone()
+                        self.core.require(user, 403, '授权账号不可用。')
                     else:
                         user = self.core.authenticate(db, form.get('username'), form.get('password'))
+                    narrow = (scopes == [READ_SCOPE] or form.get('access_mode') == 'library' or verified)
+                    if narrow:
+                        self.core.require(READ_SCOPE in scopes, 403, '此客户端未请求知识读取。')
+                        if not saved.get('libraries_shown'):
+                            return self._render_consent(db, record, flow, params, session, library_user=user)
+                        scopes = [READ_SCOPE]
+                        chosen = {k[6:] for k, value in form.items() if k.startswith('space_') and value == 'on'}
+                        available = {s['id'] for s in self.knowledge.spaces(db, user)}
+                        self.core.require(chosen and chosen <= available, 400, '请至少选择一个有权访问的知识库。')
+                        # Replacing this connection with read-only access must invalidate its earlier write grants.
+                        db.execute('DELETE FROM oauth_tokens WHERE uid=? AND client=?', (user['id'], record['client']))
+                        db.execute("DELETE FROM oauth_codes WHERE uid=? AND json_extract(params,'$.client_id')=?",
+                                   (user['id'], record['client']))
+                        db.execute('INSERT OR IGNORE INTO knowledge_client_filters VALUES(?,?)', (user['id'], record['client']))
+                        db.execute('DELETE FROM knowledge_clients WHERE uid=? AND client=?', (user['id'], record['client']))
+                        db.executemany('INSERT INTO knowledge_clients VALUES(?,?,?)',
+                                       [(key, user['id'], record['client']) for key in chosen])
                     if ADMIN_PASSWORD in scopes:
                         self.core.require(user['admin'], 403, '仅系统管理员可以授予改密权限。')
                     if user['account'].lower() == 'guest':
                         scopes = [scope for scope in scopes if scope != PROFILE_WRITE]
                     self.core.require(scopes, 403, '此账号没有请求的权限。')
                 except self.core.Problem as error:
-                    return self._render_consent(db, record, flow, params, session, error.message)
+                    return self._render_consent(db, record, flow, params, session, error.message,
+                                                library_user=user if saved.get('libraries_shown') and user is not None else None)
                 code = secrets.token_urlsafe(32)
                 expiry = int(time.time()) + CODE_SECONDS
                 data = AuthorizationCode(code='', scopes=scopes, expires_at=expiry, client_id=record['client'],
@@ -258,10 +297,15 @@ class OAuth:
         response.delete_cookie(FLOW_COOKIE, path='/moye/oauth', secure=self.secure, httponly=True, samesite='lax')
         return response
 
-    def _render_consent(self, db, record, flow, params, session, error=''):
+    def _render_consent(self, db, record, flow, params, session, error='', library_user=None):
         csrf = secrets.token_urlsafe(32)
-        data = params.model_dump(mode='json')
+        data = params.model_dump(mode='json', exclude={'consent_user', 'library_user', 'libraries_shown'})
+        if library_user is None and session and params.scopes == [READ_SCOPE]:
+            library_user = session
         data['consent_user'] = session['id'] if session else None
+        if library_user:
+            data['libraries_shown'] = True
+            data['library_user'] = library_user['id']
         db.execute('UPDATE oauth_flows SET csrf=?, params=? WHERE key=?',
                    (self.core.token_key(csrf), json.dumps(data), record['key']))
         row = db.execute('SELECT metadata FROM oauth_clients WHERE id=?', (record['client'],)).fetchone()
@@ -269,8 +313,16 @@ class OAuth:
         name = configured.client_name if configured else json.loads(row['metadata']).get('client_name') if row else None
         scopes = ''.join('<li>' + html.escape(SCOPE_LABELS[scope]) + '</li>' for scope in params.scopes)
         fields = '<p>授权账号：<strong>' + html.escape(session['account']) + '</strong></p>' if session else self.login_fields
-        title = '确认授权' if session else '账号登录'
-        approve = '确认授权' if session else '登录并授权'
+        if library_user:
+            choices = ''.join('<label><input type="checkbox" name="space_' + item['id'] + '"> ' +
+                              html.escape(item['name']) + '</label>' for item in self.knowledge.spaces(db, library_user))
+            fields = '<p>授权账号：' + html.escape(library_user['account']) + '</p><fieldset><legend>允许读取的知识库</legend>' + choices + '</fieldset>'
+            scopes = '<li>仅检索和引用所选知识库的已发布内容</li>'
+        elif READ_SCOPE in params.scopes and params.scopes != [READ_SCOPE]:
+            fields += ('<label>连接用途<select name="access_mode"><option value="library">只读知识库（下一步选择）</option>'
+                       '<option value="requested">按下方权限连接</option></select></label>')
+        title = '确认授权' if session or library_user else '账号登录'
+        approve = '确认授权' if session or library_user else '登录并授权'
         card = ('<h2>' + title + '</h2><p class="mcp-client">授权给 <strong>' + html.escape(name or record['client']) +
                 '</strong></p><form id="login-form" method="post" action="/moye/oauth/consent">'
                 '<input type="hidden" name="flow" value="' + flow + '"><input type="hidden" name="csrf" value="' + csrf +
@@ -309,7 +361,7 @@ class OAuth:
 
     def _valid_user(self, db, uid, scopes):
         user = db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone()
-        if user and (ADMIN_PASSWORD not in scopes or user['admin']) and (
+        if user and (not {ADMIN_PASSWORD, SKILL_PASSWORD_REQUEST}.intersection(scopes) or user['admin']) and (
                 PROFILE_WRITE not in scopes or user['account'].lower() != 'guest'):
             return user
         return None
@@ -367,8 +419,13 @@ class OAuth:
 
     async def revoke_token(self, token):
         with self.core.LOCK, self.core.database() as db, db:
-            db.execute('DELETE FROM oauth_tokens WHERE grant_id IN (SELECT grant_id FROM oauth_tokens WHERE key=?)',
-                       (self.core.token_key(token.token),))
+            row = db.execute('SELECT uid,client,grant_id FROM oauth_tokens WHERE key=?',
+                             (self.core.token_key(token.token),)).fetchone()
+            if row:
+                db.execute('DELETE FROM oauth_tokens WHERE grant_id=?', (row['grant_id'],))
+                db.execute('''DELETE FROM knowledge_clients WHERE uid=? AND client=? AND NOT EXISTS (
+                    SELECT 1 FROM oauth_tokens t WHERE t.uid=knowledge_clients.uid
+                    AND t.client=knowledge_clients.client AND t.expires>?)''', (row['uid'], row['client'], time.time()))
 
     def require_user(self, db, token, scope):
         row = self._token(db, token.token, 'access') if token else None

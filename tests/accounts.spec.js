@@ -57,11 +57,45 @@ async function createUser(request, name) {
 async function value(page, text) {
   await page.locator('#markdown-editor .CodeMirror').evaluate((el,t) => el.CodeMirror.setValue(t),text);
 }
+test('compact workspace navigation leaves room for documents and keeps all four views accessible', async ({page}) => {
+  await login(page);
+  const nav = page.locator('.main-nav');
+  const buttons = nav.getByRole('button');
+  await expect(buttons).toHaveText(['编辑','转换','知识库','待办']);
+  for (const width of [1536, 1440, 1024, 681, 390, 320]) {
+    await page.setViewportSize({width,height:800});
+    const bounds = await buttons.evaluateAll(items => items.map(item => {
+      const {top, left, right} = item.getBoundingClientRect();
+      return {top, left, right, fits:item.scrollWidth <= item.clientWidth};
+    }));
+    expect(bounds.every((b,i) => b.top === bounds[0].top && b.fits && b.right <= width &&
+      (!i || b.left >= bounds[i-1].right))).toBe(true);
+    if (width > 680) {
+      const top = (await nav.boundingBox()).y;
+      const heading = await page.locator('.document-heading').boundingBox();
+      expect(heading.y - top).toBeLessThanOrEqual(70);
+      await expect(nav.locator('.icon:visible')).toHaveCount(4);
+    }
+  }
+  await page.setViewportSize({width:1440,height:800});
+  await page.locator('#sidebar-toggle').click();
+  await expect(nav.locator('.nav-label:visible')).toHaveCount(0);
+  await expect(nav.locator('.icon:visible')).toHaveCount(4);
+  for (const title of ['HTML 转 Markdown','知识库','待我处理','Markdown 文档编辑']) {
+    const entry = nav.getByTitle(title, {exact:true});
+    await entry.click();
+    await expect(entry).toHaveAttribute('aria-current','page');
+    await expect(nav.locator('.active')).toHaveCount(1);
+  }
+  await page.locator('#sidebar-toggle').click();
+  await expect(page.locator('#document-list')).toBeVisible();
+});
 test('tourist login and profile controls respect the guest boundary',async({page}) => {
   await page.goto(url);
   await expect(page.getByRole('heading',{name:'欢迎使用墨页文档'})).toBeVisible();
   await page.locator('#guest-login').click();
   await expect(page.locator('#user-name')).toHaveText('游客');
+  await expect(page.locator('.main-nav').getByRole('button')).toHaveText(['编辑','转换']);
   for(const action of ['#user-info','#user-password']) {
     await menu(page,action); await expect(page.locator('#toast')).toHaveText('游客模式不支持');
   }
@@ -314,7 +348,7 @@ test('registration and password recovery deliver a usable password only to the m
     await page.locator('#recover-form button').click();
     await expect(page.locator('#login-error')).toContainText('请查收');
     expect(messages).toHaveLength(1);
-    const decoded = require('node:child_process').execFileSync('python3',['-c',
+    const decoded = require('node:child_process').execFileSync(require('../scripts/start-moye.cjs').findPython(),['-c',
       'import sys,email,json; from email.policy import default; m=email.message_from_bytes(sys.stdin.buffer.read(),policy=default); print(json.dumps([str(m["To"]),str(m["Subject"]),m.get_content()]))'
     ],{input:messages[0],encoding:'utf8'});
     const [to,subject,body] = JSON.parse(decoded);
@@ -616,6 +650,12 @@ test('an unreadable local folder retains its name, blocks document creation and 
     await expect(row.getByRole('button',{name:'修改目录：我的本地手稿'})).toBeDisabled();
     await open.click();
     await expect(p.locator('#empty-folder-title')).toHaveText('本地目录读取失败');
+    await expect(p.locator('#unreadable-folder')).toHaveText('我的本地手稿');
+    await expect(p.locator('#empty-new-document')).toBeHidden();
+    const recovery = p.locator('.empty-folder-view button:visible');
+    await expect(recovery).toHaveCount(1);
+    await expect(recovery).toHaveClass(/button-primary/);
+    await expect(recovery).toBeEnabled();
     for (const id of ['new-document','sidebar-new','empty-new-document','open-file']) await expect(p.locator('#'+id)).toBeDisabled();
     await p.locator('[data-view="html-markdown"]').click();
     await p.locator('#html-example').click();
@@ -636,6 +676,23 @@ test('an unreadable local folder retains its name, blocks document creation and 
     expect(JSON.stringify(workspace)).not.toContain('本机实际目录');
     expect(JSON.stringify(workspace)).not.toContain('私有手稿');
     await expect(remote.locator('#retry-local-folder')).toBeHidden();
+    await remote.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('本机实际目录',{create:true});
+      const file = await dir.getFileHandle('现有文档.md',{create:true});
+      const stream = await file.createWritable();
+      await stream.write('# 当前设备的文档');
+      await stream.close();
+      window.showDirectoryPicker = async () => dir;
+    });
+    await remote.getByRole('button',{name:'打开目录：我的本地手稿',exact:true}).click();
+    await remote.getByRole('button',{name:'重新选择本机文件夹'}).click();
+    await expect(remote.locator('.folder-unreadable')).toHaveCount(0);
+    await expect(remote.getByRole('button',{name:'打开目录：我的本地手稿',exact:true})).toHaveCount(1);
+    await expect(remote.locator('#markdown-preview h1')).toHaveText('当前设备的文档');
+    await remote.reload();
+    await expect(remote.locator('#markdown-preview h1')).toHaveText('当前设备的文档');
+    await expect(page.locator('#markdown-preview h1')).toHaveText('私有手稿');
   } finally { await other.close(); }
 
   const manifest = await page.evaluate(async () => {
@@ -656,7 +713,10 @@ test('an unreadable local folder retains its name, blocks document creation and 
     const f = await (await window.showDirectoryPicker()).getFileHandle('.moye-workspace.json');
     const stream = await f.createWritable(); await stream.write(original); await stream.close();
   },manifest);
-  await page.locator('#retry-local-folder').click();
+  const retry = page.getByRole('button',{name:'重新授权并读取'});
+  await expect(retry).toBeVisible();
+  await expect(retry).toHaveAccessibleDescription(/我的本地手稿.*目录索引无法读取/);
+  await retry.click();
   await expect(page.locator('.folder-unreadable')).toHaveCount(0);
   await expect(page.locator('#new-document')).toBeEnabled();
   await expect(page.locator('#markdown-preview h1')).toHaveText('私有手稿');
@@ -668,6 +728,9 @@ test('an unreadable local folder retains its name, blocks document creation and 
   await checkBlocked(page);
   await page.getByRole('button',{name:'打开目录：我的本地手稿'}).click();
   await expect(page.locator('#empty-folder-description')).toContainText('没有此目录的授权记录');
+  await page.getByRole('button',{name:'重新选择本机文件夹'}).click();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('私有手稿');
+  await expect(page.getByRole('button',{name:'打开目录：我的本地手稿',exact:true})).toHaveCount(1);
 });
 
 test('local folder paths are optional and are filled only when the browser can resolve them', async ({page,request}) => {

@@ -62,3 +62,39 @@ MCP 没有删除工具。普通文档及资料功能的授权范围为 `workspac
 | Grok、WorkBuddy、豆包工作、千问办公 | 以当前产品版本是否允许添加自定义 Streamable HTTP MCP 并完成 OAuth 为准。可用时使用同一地址。 | 待逐产品确认入口和实测 |
 
 在本机运行 `npm run test:mcp` 可验证旧版和新版 MCP 协议、OAuth、目录隔离及网页共用存储。标准协议通过与各 Agent 产品实测通过是两项独立的验证。
+
+## 墨页知识 Skill
+
+用 `python3 scripts/build-moye-skill.py` 生成 `dist/moye-skill-workbuddy.zip` 和
+`dist/moye-skill.zip`，分别用于 WorkBuddy 和支持 Agent Skills 格式的宿主（如 ChatGPT）。
+安装 ZIP 后，在对话中提出第一个墨页任务。Skill 打开墨页授权登录页，或提供可点击的登录入口。
+核对页面上的一次性核对码，填写墨页账号和密码，点击「登录并授权」。返回原对话后继续任务。
+可在网页的「MCP 授权」中撤销「墨页知识」连接。
+
+Skill 使用 Python 3.9+，并要求宿主脚本可以访问所选墨页站点。
+自部署时，将站点的 HTTPS 地址（以 `/moye` 结尾）告诉助手。
+升级墨页服务后，OAuth 发现文档应公布 `device_authorization_endpoint`；
+已有 Nginx 的 `/moye/` 转发会覆盖新增接口。
+在可用的 ChatGPT、WorkBuddy 工作区用全新会话确认 ZIP 安装、脚本出网、授权入口和任务恢复后，再标注这些平台的实测兼容状态。
+
+如需启用 Skill 的网页管理员改密，在私有 `mcp.json` 中设置
+`"skill_admin_client": "专用客户端的ID"`。它引用已有的 `oauth_clients` 条目，
+该客户端须配置客户端密钥并拥有 `admin:password` 权限。重启墨页后，
+授权发现文档会公布改密端点。管理员在墨页确认页重新验证身份，核对目标账号并输入新密码。
+服务端复用 MCP 改密规则，Skill 只收到执行状态。
+
+## 知识工作台工具
+
+远程客户端连接现有的 `/moye/mcp`，使用 Streamable HTTP 和 OAuth。检索用途只需 `knowledge:read`。在授权页选择只读知识库并勾选允许读取的空间。已在使用的文档连接可重新授权；此前按空间分配的权限可在「知识库 → 连接 AI」查看与调整。读者权限、所选知识库和发布状态共同决定检索范围。
+
+| 工具 | 用途 | 权限 |
+| --- | --- | --- |
+| `list_knowledge_spaces` | 列出获准读取的知识空间 | `knowledge:read` |
+| `search_knowledge` | 直接传业务问题。命中返回 `citation.section`、`excerpt`、固定版本的 `citation.url`、内容类型、条件和例外。可加 `space_id` 和 `scenario` | `knowledge:read` |
+| `get_knowledge` | 使用 `card_id` 和可选 `version` 获取条件、规则、来源、有效状态与版本链接 | `knowledge:read` |
+| `submit_knowledge` | 提交目标空间、场景、规则和证据。修订时增加 `card_id` 和 `base_version` | `knowledge:submit` |
+| `submit_feedback` | 按卡片及引用版本记录采纳、调整、驳回或反例 | `knowledge:feedback` |
+
+只使用通用 `search` 和 `fetch` 的只读知识客户端也能按业务问题检索，取得带固定版本链接的原文片段。有文档读取权限的连接沿用原有文档搜索行为。
+
+文档证据的定位使用 `document_id`、`document_version`、可选的 `locator` 和逐字 `excerpt`，读取与验证原文需另有 `workspace:read`。关联卡片需 `knowledge:read`。已发布的摘录可在目标知识空间内引用，原文链接仍由原文权限控制。旧版本可按版本号追溯。对同一规则标识命中的多条规则，请核对其场景和适用范围。
