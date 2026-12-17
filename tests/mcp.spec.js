@@ -2,7 +2,8 @@ const {test, expect} = require('@playwright/test');
 const {spawn, execFileSync} = require('node:child_process');
 const {randomBytes, createHash, randomUUID} = require('node:crypto');
 const {once} = require('node:events');
-const {mkdtemp, mkdir, writeFile, readFile, rm, symlink, rename} = require('node:fs/promises');
+const {mkdtemp, mkdir, writeFile, readFile, rm, symlink, rename, unlink} = require('node:fs/promises');
+const {findPython} = require('../scripts/start-moye.cjs');
 const path = require('node:path');
 const os = require('node:os');
 
@@ -25,7 +26,7 @@ test.beforeAll(async () => {
   disk = path.join(root, 'library');
   await mkdir(disk);
   const env = {...process.env, MOYE_PUBLIC_BASE_URL:'', MOYE_INITIAL_ADMIN_PASSWORD:adminPassword};
-  adminId = execFileSync('python3', ['-c',
+  adminId = execFileSync(findPython(), ['-c',
     'import sys,server\nfrom pathlib import Path\nserver.DATA=Path(sys.argv[1])\nserver.initialize()\n' +
     'with server.database() as db: print(db.execute("SELECT id FROM users WHERE admin=1").fetchone()[0])', data
   ], {cwd, env, encoding:'utf8'}).trim();
@@ -284,7 +285,7 @@ test('cloud and server local documents share revisions and render in the browser
   const moving = path.join(physical, 'current');
   const original = path.join(physical, 'saved-link');
   await rename(moving, original);
-  await symlink(root, moving);
+  await symlink(root, moving, 'dir');
   try {
     await agent.call('get_document',{document_id:localDoc.id,folder_id:local.id},{error:'存储索引的位置无效'});
     await agent.call('update_document',{document_id:localDoc.id,folder_id:local.id,version:localVersion.version,
@@ -292,7 +293,7 @@ test('cloud and server local documents share revisions and render in the browser
     expect((await agent.call('list_documents',{title:'共同'})).unavailable_folders).toEqual([local]);
     expect((await agent.call('get_document',{document_id:cloudDoc.id})).content).toBe('# 新云盘正文');
   } finally {
-    await rm(moving);
+    await unlink(moving);
     await rename(original, moving);
   }
   expect(await readFile(path.join(physical, 'current', '共同标题.md'),'utf8')).toBe('# 网页保存');

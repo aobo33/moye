@@ -333,6 +333,20 @@ def cloud_put(user, body):
     return workspace_put(DATA / 'doc' / user['account'], DATA / 'versions' / user['id'], body)
 
 
+def replace_symlink(link, current, versions):
+    if os.name != 'nt' or not current.is_symlink():
+        os.replace(link, current)
+        return
+    backup = versions / ('prev-' + uuid.uuid4().hex)
+    current.rename(backup)
+    try:
+        link.rename(current)
+    except BaseException:
+        backup.rename(current)
+        raise
+    backup.unlink(missing_ok=True)
+
+
 def workspace_put(current, versions, body):
     previous = current.resolve() if current.is_symlink() else None
     require(previous is None or previous.parent == versions.resolve(), 500, '存储索引的位置无效。')
@@ -358,8 +372,8 @@ def workspace_put(current, versions, body):
             (generation / name).write_bytes(doc.pop('content').encode('utf-8'))
             doc['file'] = name
         (generation / '.workspace.json').write_text(json.dumps(w, ensure_ascii=False), 'utf-8')
-        link.symlink_to(os.path.relpath(generation, current.parent))
-        os.replace(link, current)
+        link.symlink_to(os.path.relpath(generation, current.parent), target_is_directory=True)
+        replace_symlink(link, current, versions)
     except BaseException:
         link.unlink(missing_ok=True)
         shutil.rmtree(generation, ignore_errors=True)
