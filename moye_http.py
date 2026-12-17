@@ -2,10 +2,12 @@
 import base64
 import binascii
 import hmac
+import io
 import json
 import mimetypes
 import re
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
@@ -22,7 +24,7 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 from starlette.middleware.cors import CORSMiddleware
-from starlette.responses import FileResponse, JSONResponse, RedirectResponse
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route, request_response
 
 from moye_oauth import DEFAULT_SCOPES, SCOPE_LABELS, SKILL_PASSWORD_REQUEST, OAuth, secure_url
@@ -88,6 +90,7 @@ def create_app(core, base, port):
     skill = SkillAuthorization(oauth, config.get('skill_admin_client'))
     storage = Storage(core, config.get('server_roots', {}))
     knowledge = Knowledge(core, storage, base)
+    oauth.knowledge = knowledge
     mcp = build_tools(core, oauth, storage, knowledge)
     mcp_http = mcp.streamable_http_app(streamable_http_path='/moye/mcp', json_response=True,
                                        max_request_body_size=16 * 1024 * 1024, max_sessions=256,
@@ -157,6 +160,29 @@ def create_app(core, base, port):
             return error(400, '请求格式无效。')
         except Exception:
             return error(500, '服务器读写失败，请检查存储并重试。')
+
+    def privseek_connector(request):
+        endpoint = base + '/mcp'
+        zh = '在授权的墨页知识库中按业务问题查找经验和规则，引用带版本的原文段落。'
+        en = 'Find practices and rules in authorized Moye libraries and cite the original versioned passage.'
+        metadata = {
+            'name': '墨页知识库', 'name_zh': '墨页知识库', 'name_en': 'Moye Knowledge',
+            'description': en, 'description_zh': zh, 'description_en': en,
+            'source': 'moye-knowledge', 'type': 'mcp', 'auth_mode': 'server-side', 'version': '1.0.0',
+            'examples_zh': ['查询销量翻倍时的补货判断依据，并引用原文。', '查找一次性团购订单的复核规则。'],
+            'examples_en': ['Find guidance on replenishment after a sales spike and cite its source.',
+                            'Find the review rules for one-off group orders.'],
+            'server_auth': {'auth_type': 'mcp_oauth', 'data': {'mcp_oauth': {'server_url': endpoint}}},
+        }
+        config = {'mcpServers': {'moye': {'type': 'streamableHttp', 'url': endpoint, 'timeout': 30000,
+                                          'headers': {'Content-Type': 'application/json'}}}}
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for filename, content in [('connector-meta.json', metadata), ('mcp.json', config)]:
+                archive.writestr('moye-knowledge/' + filename, json.dumps(content, ensure_ascii=False, indent=2))
+            archive.writestr('moye-knowledge/con.svg', (core.ROOT / 'assets/favicon.svg').read_bytes())
+        return Response(data.getvalue(), media_type='application/zip',
+                        headers={'Content-Disposition': 'attachment; filename="moye-knowledge.zip"'})
 
     def static_file(request):
         relative = request.path_params.get('relative') or 'index.html'
@@ -237,7 +263,7 @@ def create_app(core, base, port):
         if origin != canonical_origin and not (origin in (None, 'null') and request.headers.get('sec-fetch-site') == 'same-origin'):
             return error(403, '授权表单来源无效。')
         try:
-            return await run_in_threadpool(handler, request, await form_fields(request, 8192, 10))
+            return await run_in_threadpool(handler, request, await form_fields(request, 32768, 512))
         except core.Problem as exc:
             return error(exc.code, exc.message)
         except ValueError:
@@ -320,6 +346,7 @@ def create_app(core, base, port):
         Route('/moye/oauth/skill/password-reset/status', skill_password_status, methods=['POST']),
         Route(PASSWORD_PATH, skill_password_confirm, methods=['GET', 'POST']),
         Route('/moye/api/{route:path}', web_api, methods=['GET', 'POST', 'PUT', 'DELETE']),
+        Route('/moye/connectors/privseek.zip', privseek_connector),
         Route('/moye/{relative:path}', static_file),
     ])
 

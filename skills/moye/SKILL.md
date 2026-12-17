@@ -51,9 +51,9 @@ author: "墨页团队"
 
 ## 知识沉淀与应用
 
-- 从 `list_knowledge_spaces` 了解可读空间，用 `search_knowledge` 传入业务问题，必要时指定 `space_id` 和 `scenario`。企业与行业空间请用户在墨页的「Agent 授权」中选择此客户端。
-- 通过 `get_knowledge` 读取命中的具体版本。核对适用条件、例外和证据，使用返回的版本链接引用。已归档、过期和历史知识用于追溯。出现 `potential_conflicts` 时核对适用范围，无法判断时列出冲突或缺少的业务信息，请用户复核。补货数量由企业确定性计算服务给出。
-- 用户要求沉淀经验时，用 `submit_knowledge` 提交标题、场景、问题、条件、规则、例外和来源摘录。对原文提供 `document_id`、读到的 `document_version`、章节 `locator` 和逐字摘录 `excerpt`。用 `questions` 区分待确认事项，用 `cases` 记录验证案例。投稿共享空间时明确核对可分享的范围。成功后提供草稿链接，供墨页负责人审核。
+- 直接用 `search_knowledge` 提交用户的业务问题。选择空间时再调用 `list_knowledge_spaces`。在结果里核对 `content_type`（经验资料 document、正式规则 rule）、适用条件、例外和 `potential_conflicts`，引用 `citation.excerpt` 和 `citation.url`。需要上下文时用 `get_knowledge` 读取指定版本。发现缺少判断条件时，请用户补充，不推算补货量。
+- 空结果看 `empty_reason`。no_spaces 表示尚未授权知识库，no_active_content 表示暂无生效内容，no_match 表示缺少匹配依据。用户可在「知识库 → 连接 AI」用同一连接试问。
+- 用户要求沉淀经验时，用 `submit_knowledge` 提交 `space_id`、`rule` 正文和 `content_type: document`。有文档依据时添加精确摘录、章节及版本。企业正式规则用 rule 类型，提交后由负责人核验。
 - 用户要求回传结果时，用 `submit_feedback` 指定 `card_id`、引用时的 `version`、`outcome`、`note`，实际结果已知时带上 `result`。确认工具已经提交后再报告结果。
 
 ## 管理员重置密码

@@ -68,12 +68,11 @@
   <a class="skip-link" href="#workspace">跳至编辑区</a>
   <aside id="main-sidebar" class="sidebar" aria-label="主导航">
     <a href="#" class="brand" aria-label="墨页首页"><span class="brand-mark">m<span>•</span></span><span>墨页<small>MARKDOWN STUDIO</small></span></a>
-    <div class="nav-caption">工作空间</div>
-    <nav class="main-nav">
-      <button class="nav-item active" data-view="editor" title="文档编辑" aria-label="文档编辑"><span data-icon="edit"></span><span class="nav-label">文档编辑</span><span class="nav-tag">MD</span></button>
-      <button class="nav-item" data-view="html-markdown" title="HTML 转 Markdown" aria-label="HTML 转 Markdown"><span data-icon="convert"></span><span class="nav-label">HTML 转 Markdown</span></button>
-      <button class="nav-item" data-view="knowledge" aria-label="知识空间" data-knowledge-account hidden><span data-icon="folder"></span><span class="nav-label">知识空间</span></button>
-      <button class="nav-item" data-view="knowledge-inbox" aria-label="待我处理" data-knowledge-account hidden><span data-icon="check"></span><span class="nav-label">待我处理</span></button>
+    <nav class="main-nav" aria-label="工作空间">
+      <button class="nav-item active" data-view="editor" title="Markdown 文档编辑" aria-label="文档编辑" aria-current="page"><span data-icon="edit"></span><span class="nav-label">编辑</span></button>
+      <button class="nav-item" data-view="html-markdown" title="HTML 转 Markdown" aria-label="HTML 转 Markdown"><span data-icon="convert"></span><span class="nav-label">转换</span></button>
+      <button class="nav-item" data-view="knowledge" title="知识库" aria-label="知识库" data-knowledge-account hidden><span data-icon="folder"></span><span class="nav-label">知识库</span></button>
+      <button class="nav-item" data-view="knowledge-inbox" title="待我处理" aria-label="待我处理" data-knowledge-account hidden><span data-icon="check"></span><span class="nav-label">待办</span></button>
     </nav>
     <div id="document-library" class="document-library" aria-label="我的文档目录">
       <div class="library-mobile-heading"><strong>我的文档</strong><button id="close-library" class="icon-button" aria-label="关闭文档目录"><span data-icon="close"></span></button></div>
@@ -92,10 +91,18 @@
     </header>
     <main id="workspace" tabindex="-1">
       <section id="editor-view" class="view active" aria-label="Markdown 文档编辑">
-        <div class="empty-folder-view"><span class="empty-folder-icon" data-icon="folder"></span><h1 id="empty-folder-title">这个目录还没有文档</h1><p id="empty-folder-description"></p><button id="retry-local-folder" class="button button-outline" hidden>重新授权并读取</button><button id="empty-new-document" class="button button-primary"><span data-icon="plus"></span>新建文档</button></div>
+        <div class="empty-folder-view">
+          <span class="empty-folder-icon" data-icon="folder"></span>
+          <h1 id="empty-folder-title">这个目录还没有文档</h1>
+          <div id="unreadable-folder" hidden><span data-icon="folder"></span><bdi></bdi></div>
+          <p id="empty-folder-description"></p>
+          <button id="retry-local-folder" class="button button-primary folder-recovery" aria-describedby="unreadable-folder empty-folder-description" hidden><span data-icon="shield"></span>重新授权并读取</button>
+          <button id="reconnect-local-folder" class="button button-primary folder-recovery" aria-describedby="unreadable-folder empty-folder-description" hidden><span data-icon="folder"></span>重新选择本机文件夹</button>
+          <button id="empty-new-document" class="button button-primary"><span data-icon="plus"></span>新建文档</button>
+        </div>
         <div class="document-top">
           <div class="document-title-wrap"><span class="file-badge" data-icon="file"></span><div><label class="sr-only" for="document-title">文档名称</label><input id="document-title" value="欢迎使用墨页" maxlength="100" spellcheck="false"><div class="document-meta"><span id="save-status" role="status">正在加载…</span><button id="retry-save" class="text-button" hidden>重试保存</button><span>·</span><span id="document-folder">默认目录</span></div></div></div>
-          <div class="document-actions"><button class="button button-plain" id="extract-knowledge" data-knowledge-account hidden>提炼为知识卡</button><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>下载md文件</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button></div>
+          <div class="document-actions"><button class="button button-plain" id="extract-knowledge" data-knowledge-account hidden>加入知识库</button><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>下载md文件</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button></div>
         </div>
         <div class="editor-card">
           <div class="format-toolbar" role="toolbar" aria-label="Markdown 格式工具">
@@ -106,9 +113,26 @@
             <div class="toolbar-end"><button id="find-button" title="查找（⌘/Ctrl F）" aria-label="查找"><span data-icon="search"></span></button><button id="focus-button" title="专注模式（Esc 退出）" aria-label="切换专注模式" aria-pressed="false"><span data-icon="expand"></span></button></div>
           </div>
           <div class="editor-body"><div class="writing-area">
-          <div class="pane-headers"><div><span class="pane-dot"></span><strong>Markdown 源码</strong><span class="pane-description">表格与排版见右侧预览</span></div><div id="output-header"><div class="preview-tabs" role="tablist" aria-label="输出视图"><button id="preview-tab" role="tab" aria-selected="true">实时预览</button><button id="source-tab" role="tab" aria-selected="false">HTML 源码</button></div><div class="preview-actions"><button id="sync-button" class="icon-button" aria-pressed="true" title="切换同步滚动" aria-label="切换同步滚动"><span data-icon="link"></span></button><button id="copy-output" class="icon-button" title="复制 HTML 源码" aria-label="复制 HTML 源码"><span data-icon="copy"></span></button><button id="output-toggle" class="icon-button" aria-expanded="true" aria-controls="output-pane" aria-label="收起 HTML 面板" title="收起 HTML 面板"><span data-icon="panel"></span></button></div></div></div>
+          <div class="pane-headers">
+            <div id="markdown-header">
+              <span class="pane-dot"></span><strong>Markdown 源码</strong>
+              <button id="markdown-toggle" class="icon-button" aria-expanded="true" aria-controls="markdown-pane" aria-label="收起 Markdown 源码" title="收起 Markdown 源码"><span data-icon="panel"></span></button>
+            </div>
+            <div id="output-header">
+              <div class="preview-tabs" role="tablist" aria-label="输出视图">
+                <button id="preview-tab" role="tab" aria-selected="true">实时预览</button>
+                <button id="source-tab" role="tab" aria-selected="false">HTML 源码</button>
+              </div>
+              <div class="preview-actions">
+                <button id="preview-fullscreen" class="icon-button" aria-pressed="false" title="全屏预览" aria-label="全屏预览"><span data-icon="expand"></span></button>
+                <button id="sync-button" class="icon-button" aria-pressed="true" title="切换同步滚动" aria-label="切换同步滚动"><span data-icon="link"></span></button>
+                <button id="copy-output" class="icon-button" title="复制 HTML 源码" aria-label="复制 HTML 源码"><span data-icon="copy"></span></button>
+                <button id="output-toggle" class="icon-button" aria-expanded="true" aria-controls="output-pane" aria-label="收起 HTML 面板" title="收起 HTML 面板"><span data-icon="panel"></span></button>
+              </div>
+            </div>
+          </div>
           <div class="split-editor" id="editor-split">
-            <div class="markdown-pane"><div id="markdown-editor"><textarea aria-label="Markdown 编辑区"></textarea></div><div id="context-toolbar" role="toolbar" aria-label="Markdown 快捷格式" hidden></div></div>
+            <div id="markdown-pane" class="markdown-pane"><div id="markdown-editor"><textarea aria-label="Markdown 编辑区"></textarea></div><div id="context-toolbar" role="toolbar" aria-label="Markdown 快捷格式" hidden></div></div>
             <div id="output-pane" class="output-pane">
               <div id="image-layout-tools" role="group" aria-label="图片排版" hidden>
                 <label>宽度 <input type="number" name="width" min="1" max="99999" step="1" aria-label="图片宽度（像素）" placeholder="自动"> px</label>
@@ -136,7 +160,7 @@
         <p class="converter-tip"><span data-icon="shield"></span>转换全部在本地完成。脚本、嵌入页面及危险链接会被移除。</p>
       </section>
       <section id="knowledge-view" class="view" aria-labelledby="kb-heading">
-        <h1 id="kb-heading">知识空间</h1>
+        <h1 id="kb-heading">知识库</h1>
         <div id="kb-controls">
           <form id="kb-search" class="kb-actions">
             <label class="kb-search-label"><span>空间</span><select id="kb-space" aria-label="知识空间"></select></label>
@@ -146,8 +170,8 @@
           </form>
           <div class="kb-actions">
             <div id="kb-space-actions"></div>
-            <button id="kb-new-space" class="button button-outline">新建知识空间</button>
-            <button id="kb-import" class="button button-outline">导入行业知识包</button>
+            <details class="kb-settings"><summary>知识库设置</summary><div class="kb-actions"><button id="kb-new-space" class="button button-outline">新建知识空间</button>
+            <button id="kb-import" class="button button-outline">导入行业知识包</button></div></details>
           </div>
         </div>
         <div id="kb-list" aria-live="polite"></div>

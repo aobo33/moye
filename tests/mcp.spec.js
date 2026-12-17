@@ -57,11 +57,11 @@ test.afterAll(async () => {
 async function authorize(request, {account = 'admin', password = adminPassword, scopes = ordinaryScopes,
   legacyAdminField = false, method = 'none', expectDenied = false, clientName = 'MCP 测试客户端', page,
   registeredClient,
-  signedIn = false} = {}) {
+  signedIn = false, selectLibrary, omitScope = false} = {}) {
   let client = registeredClient;
   if (!client) {
     const registered = await request.post(base + '/oauth/register', {data:{
-      client_name:clientName, redirect_uris:[callback], token_endpoint_auth_method:method, scope:scopes,
+      client_name:clientName, redirect_uris:[callback], token_endpoint_auth_method:method, ...(omitScope ? {} : {scope:scopes}),
       grant_types:['authorization_code', 'refresh_token'], response_types:['code']
     }});
     expect(registered.status()).toBe(201);
@@ -72,6 +72,7 @@ async function authorize(request, {account = 'admin', password = adminPassword, 
   const query = new URLSearchParams({client_id:client.client_id, response_type:'code', redirect_uri:callback,
     resource:base + '/mcp', scope:scopes, state, code_challenge_method:'S256',
     code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+  if (omitScope) query.delete('scope');
   let response;
   if (page) {
     let returned = false;
@@ -97,6 +98,10 @@ async function authorize(request, {account = 'admin', password = adminPassword, 
       await page.getByLabel('密码', {exact:true}).fill(password);
     }
     await page.getByRole('button',{name:signedIn ? '确认授权' : '登录并授权',exact:true}).click();
+    if (selectLibrary) {
+      await page.getByRole('checkbox',{name:selectLibrary, exact:true}).check();
+      await page.getByRole('button',{name:'确认授权',exact:true}).click();
+    }
     await expect(page.getByRole('heading',{name:'授权成功',exact:true})).toBeVisible();
     await expect(page).toHaveURL(base + '/oauth/consent');
     await expect(page.locator('#workspace')).toHaveCount(0);
@@ -533,8 +538,22 @@ test('knowledge pilot shares approved revisions, isolates spaces, and records fe
   const draft = await web('contribute',{...purchaseCard,card_id:privateDraft.id,version:1,space_id:company.id,evidence_indexes:[0]});
   await agent.call('get_knowledge',{card_id:draft.id,version:1},{error:'NOT_FOUND'});
   await page.goto(base + '/?doc='+doc.id);
-  await page.getByRole('button',{name:'提炼为知识卡',exact:true}).click();
-  await expect(page.getByLabel('来源标题')).toHaveValue('采购异常复盘试点');
+  await page.getByRole('button',{name:'加入知识库',exact:true}).click();
+  await expect(page.getByLabel('正文（Markdown）')).toContainText('一次性团购引起销量突增');
+  await expect(page.locator('.kb-options')).not.toHaveAttribute('open','');
+  await page.locator('#close-dialog').click();
+  await page.locator('#markdown-editor .CodeMirror').evaluate(node => {
+    const cm = node.CodeMirror;
+    cm.setSelection({line:2,ch:0},{line:2,ch:cm.getLine(2).length});
+  });
+  await page.getByRole('button',{name:'加入知识库',exact:true}).click();
+  await expect(page.getByLabel('正文（Markdown）')).toHaveValue('一次性团购引起销量突增。');
+  await page.getByRole('button',{name:'发布到个人库'}).click();
+  await expect(page.locator('.kb-detail')).toContainText('有效');
+  const collected = (await web('cards?space='+personal.id)).results.find(card => card.title === '采购异常复盘试点');
+  const source = (await web('card?id='+collected.id)).sources[0];
+  expect(source).toMatchObject({document_id:doc.id,excerpt:'一次性团购引起销量突增。',locator:'选段 · 第 3 行'});
+  expect(source.document_version).toBeTruthy();
   await page.locator('#close-dialog').click();
   await page.getByRole('button',{name:'待我处理',exact:true}).click();
   await page.locator('#kb-list .kb-card').filter({hasText:company.name})
@@ -649,4 +668,70 @@ test('industry packages preview upgrades and keep published citations and enterp
       await exited;
     }
   }
+});
+
+
+test('document collection and a read-only PrivSeek-style connection return the same pinned passage', async ({request,page}) => {
+  const web = await knowledgeWeb(page,'admin',adminPassword);
+  const connector = await request.get(base + '/connectors/privseek.zip');
+  expect(connector.ok()).toBe(true);
+  const [meta,config] = JSON.parse(execFileSync('python3',['-c',
+    'import io,json,sys,zipfile; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); ' +
+    'print(json.dumps([json.loads(z.read("moye-knowledge/"+n)) for n in ["connector-meta.json","mcp.json"]]))'
+  ],{input:await connector.body(),encoding:'utf8'}));
+  expect(meta.server_auth.data.mcp_oauth.server_url).toBe(base + '/mcp');
+  expect(config.mcpServers.moye).toMatchObject({type:'streamableHttp',url:base + '/mcp'});
+  const company = await web('spaces',{kind:'enterprise',name:'采购经验试用库'});
+  const {spaces} = await web('spaces');
+  const personal = spaces.find(space => space.kind === 'personal');
+  const privateDraft = await web('submit',{space_id:personal.id,content_type:'document',rule:'仅个人可见的采购笔记'});
+  await web('review',{card_id:privateDraft.id,version:1,action:'publish'});
+  await page.goto(base + '/');
+  await page.getByRole('button',{name:'知识库',exact:true}).click();
+  await page.getByRole('button',{name:'添加内容'}).click();
+  await page.getByRole('button',{name:'写下或粘贴经验'}).click();
+  const sentence = '销量翻倍时先核查订单性质，一次性团购单独复核。';
+  await page.getByLabel('目标知识空间').selectOption(company.id);
+  await page.getByLabel('正文（Markdown）').fill('# 十二月复盘\n\n## 采购例外\n' + sentence);
+  await page.locator('[name=share_confirm]').check();
+  await page.getByRole('button',{name:'保存草稿'}).click();
+  await expect(page.locator('#dialog-title')).toHaveText('十二月复盘');
+  await expect(page.locator('.kb-body h2')).toHaveText('采购例外');
+  await page.locator('#close-dialog').click();
+  await expect(page.locator('#kb-list')).toContainText('草稿');
+  const draft = (await web('cards?space='+company.id)).drafts[0];
+
+  const grant = await authorize(request,{page,signedIn:true,omitScope:true,selectLibrary:company.name,clientName:'PrivSeek 联调'});
+  expect(grant.tokens.scope).toBe('knowledge:read');
+  const agent = await mcp(request,grant.tokens.access_token);
+  expect((await agent.call('list_knowledge_spaces')).spaces.map(s => s.id)).toEqual([company.id]);
+  expect(await agent.call('search_knowledge',{query:'销量翻倍'})).toMatchObject({empty_reason:'no_active_content',results:[]});
+  await agent.call('get_knowledge',{card_id:privateDraft.id},{error:'NOT_FOUND'});
+  await agent.call('get_knowledge',{card_id:draft.id,version:1},{error:'NOT_FOUND'});
+  await agent.call('create_document',{title:'不应写入'},{error:'FORBIDDEN'});
+  await web('review',{card_id:draft.id,version:1,action:'publish',note:'复盘资料已核实'});
+  const question = '这周销量翻倍，要提高补货量吗？';
+  const {results:[hit]} = await agent.call('search_knowledge',{query:question});
+  expect(hit).toMatchObject({id:draft.id,content_type:'document',citation:{excerpt:sentence,section:'采购例外'}});
+  const generic = await agent.call('search',{query:question});
+  expect(generic.results[0].url).toBe(hit.citation.url);
+  expect(await agent.call('fetch',{id:generic.results[0].id})).toMatchObject({text:sentence,url:hit.citation.url});
+  await page.goto(hit.citation.url);
+  await expect(page.locator('.kb-citation')).toContainText(sentence);
+  await page.locator('#close-dialog').click();
+  await page.getByRole('button',{name:'连接 AI',exact:true}).click();
+  await page.getByLabel('试问使用的连接').selectOption(grant.client.client_id);
+  await page.getByLabel('业务问题',{exact:true}).last().fill(question);
+  await page.getByRole('button',{name:'试问',exact:true}).click();
+  await expect(page.locator('#kb-trial-results a')).toHaveAttribute('href',hit.citation.url);
+
+  const updated = await web('submit',{space_id:company.id,card_id:draft.id,base_version:1,content_type:'document',
+    rule:'销量翻倍时先区分临时订单与长期合同。'});
+  await web('review',{card_id:updated.id,version:2,action:'publish',note:'复核长期合同'});
+  expect((await agent.call('search_knowledge',{query:question})).results[0].version).toBe(2);
+  await page.goto(hit.citation.url);
+  await expect(page.locator('.kb-citation')).toContainText(sentence);
+  await web('connections',{space_id:company.id,client_id:grant.client.client_id,allowed:false});
+  expect((await agent.call('search_knowledge',{query:question})).empty_reason).toBe('no_spaces');
+  await agent.call('get_knowledge',{card_id:draft.id,version:1},{error:'NOT_FOUND'});
 });

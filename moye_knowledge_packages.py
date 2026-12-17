@@ -9,7 +9,7 @@ import uuid
 import zipfile
 import zlib
 
-from moye_knowledge import REVIEWERS, now
+from moye_knowledge import REVIEWERS, index_revision, now
 
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_EXPANDED = 24 * 1024 * 1024
@@ -85,6 +85,7 @@ class KnowledgePackages:
                     raw_data = item['metadata']
                     data = self.knowledge.content({**raw_data, 'rule': archive.read(path).decode('utf-8'), 'related': []})
                     data['sources'] = self.knowledge.evidence(db, user, raw_data['sources'], documents=False)
+                    self.knowledge.check_publication(data, 'industry')
                     self.require(type(item['revision']) is int and 0 < item['revision'] < 2**31, 400, '知识版本无效。')
                     data['package'] = {'id': package_id, 'version': version, 'card_version': item['revision']}
                     cards[key] = data
@@ -147,6 +148,7 @@ class KnowledgePackages:
             db.execute("""INSERT INTO knowledge_versions(card,version,status,data,author,reviewed_by,published_at)
                           VALUES(?,?,'published',?,?,?,?)""",
                        (card, revision, json.dumps(data, ensure_ascii=False), user['id'], user['id'], now()))
+            index_revision(db, card, revision, data)
             db.execute('UPDATE knowledge_cards SET current=?,archived=0 WHERE id=?', (revision, card))
         for external, old in existing.items():
             if external not in package['cards']:

@@ -662,6 +662,78 @@ test('navigation and HTML panels independently release editing space', async ({p
   }
 });
 
+test('Markdown and output toggles always leave a usable pane on desktop and mobile', async ({page}) => {
+  await open(page);
+  const markdown = page.locator('#markdown-toggle');
+  const output = page.locator('#output-toggle');
+  const preview = page.locator('#markdown-preview');
+  for (const width of [1440, 940, 690, 390, 320]) {
+    await page.setViewportSize({width, height:850});
+    const before = await preview.boundingBox();
+    for (const selector of ['#markdown-header', '#output-header']) {
+      expect(await page.locator(selector).evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await markdown.click();
+    await expect(page.locator('#markdown-pane')).toBeHidden();
+    await expect(markdown).toHaveAccessibleName('展开 Markdown 源码');
+    const after = await preview.boundingBox();
+    expect(width > 680 ? after.width / before.width : after.height / before.height).toBeGreaterThan(1.5);
+    await page.locator('#source-tab').click();
+    await expect(page.locator('#html-output')).toBeVisible();
+    await expect(page.locator('#preview-fullscreen')).toBeHidden();
+    await output.click();
+    await expect(page.locator('#output-pane')).toBeHidden();
+    await expect(page.locator('#markdown-editor .CodeMirror')).toBeVisible();
+    await markdown.click();
+    await expect(page.locator('#html-output')).toBeVisible();
+    await page.locator('#preview-tab').click();
+    await markdown.click();
+    await expect(markdown).toHaveAccessibleName('收起 Markdown 源码');
+    await expect(preview).toBeVisible();
+  }
+  await page.locator('#markdown-editor .CodeMirror').click();
+  await page.keyboard.insertText('测试输入');
+  await expect(preview).toContainText('测试输入');
+});
+
+test('fullscreen preview keeps outline navigation and restores the prior layout', async ({page}) => {
+  await open(page);
+  const content = '# 开始\n\n' + '段落\n\n'.repeat(80) + '## 目标\n\n' + '正文\n\n'.repeat(80);
+  await setMarkdown(page, content);
+  const toggle = page.locator('#preview-fullscreen');
+  const outline = page.locator('#outline-list');
+  await expect(outline.locator('button')).toHaveText(['开始','目标']);
+  await page.locator('#focus-button').click();
+  await page.locator('#outline-toggle').click();
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width, height:850});
+    if (width === 390) {
+      await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', {value:false}));
+      await page.locator('#markdown-toggle').click();
+    }
+    await toggle.click();
+    await expect(toggle).toHaveAccessibleName('退出全屏');
+    await expect(outline).toBeVisible();
+    await expect(page.locator('#markdown-preview')).toBeVisible();
+    for (const selector of ['#markdown-header','#markdown-pane','.format-toolbar','#source-tab','.editor-status','.app-header','.sidebar']) {
+      await expect(page.locator(selector)).toBeHidden();
+    }
+    await expect.poll(() => page.locator('.editor-body').evaluate(el => el.clientWidth === innerWidth && el.clientHeight === innerHeight)).toBe(true);
+    await outline.getByText('目标').click();
+    await expect.poll(() => page.locator('#markdown-preview h2').evaluate(el => Math.abs(el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top - 8))).toBeLessThan(2);
+    if (width === 390) await page.keyboard.press('Escape');
+    else await toggle.click();
+    await expect(toggle).toHaveAccessibleName('全屏预览');
+    await expect(outline).toBeHidden();
+    await expect(page.locator('#markdown-toggle')).toHaveAttribute('aria-expanded',String(width !== 390));
+    await expect(page.locator('body')).toHaveClass(/focus-mode/);
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.locator('body')).not.toHaveClass(/focus-mode/);
+  await page.locator('#markdown-toggle').click();
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el => el.CodeMirror.getValue())).toBe(content);
+});
+
 test('local image data folds in the editor and survives editing, export and reload', async ({page}) => {
   await open(page);
   await setMarkdown(page, '');

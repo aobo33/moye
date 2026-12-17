@@ -39,7 +39,7 @@ SCOPE_LABELS = {
     CONVERT: 'HTML 转 Markdown',
     ADMIN_PASSWORD: '管理员重置账号密码',
 }
-DEFAULT_SCOPES = [WORKSPACE_READ, WORKSPACE_WRITE, PROFILE_READ, PROFILE_WRITE, CONVERT]
+DEFAULT_SCOPES = [WORKSPACE_READ, WORKSPACE_WRITE, PROFILE_READ, PROFILE_WRITE, CONVERT, READ_SCOPE]
 ACCESS_SECONDS = 15 * 60
 REFRESH_SECONDS = 30 * 24 * 60 * 60
 FLOW_SECONDS = 10 * 60
@@ -217,19 +217,43 @@ class OAuth:
                     return self._callback(params, error='access_denied')
                 self.core.require(form.get('decision') == 'approve', 400, '请选择是否授权。')
                 try:
-                    shown_user = json.loads(record['params']).get('consent_user')
+                    user = None
+                    saved = json.loads(record['params'])
+                    verified = saved.get('library_user')
+                    shown_user = saved.get('consent_user')
                     if shown_user:
                         self.core.require(session and session['id'] == shown_user, 403, '登录账号已变更，请重新确认授权。')
                         user = session
+                    elif verified:
+                        user = db.execute('SELECT * FROM users WHERE id=?', (verified,)).fetchone()
+                        self.core.require(user, 403, '授权账号不可用。')
                     else:
                         user = self.core.authenticate(db, form.get('username'), form.get('password'))
+                    narrow = (scopes == [READ_SCOPE] or form.get('access_mode') == 'library' or verified)
+                    if narrow:
+                        self.core.require(READ_SCOPE in scopes, 403, '此客户端未请求知识读取。')
+                        if not saved.get('libraries_shown'):
+                            return self._render_consent(db, record, flow, params, session, library_user=user)
+                        scopes = [READ_SCOPE]
+                        chosen = {k[6:] for k, value in form.items() if k.startswith('space_') and value == 'on'}
+                        available = {s['id'] for s in self.knowledge.spaces(db, user)}
+                        self.core.require(chosen and chosen <= available, 400, '请至少选择一个有权访问的知识库。')
+                        # Replacing this connection with read-only access must invalidate its earlier write grants.
+                        db.execute('DELETE FROM oauth_tokens WHERE uid=? AND client=?', (user['id'], record['client']))
+                        db.execute("DELETE FROM oauth_codes WHERE uid=? AND json_extract(params,'$.client_id')=?",
+                                   (user['id'], record['client']))
+                        db.execute('INSERT OR IGNORE INTO knowledge_client_filters VALUES(?,?)', (user['id'], record['client']))
+                        db.execute('DELETE FROM knowledge_clients WHERE uid=? AND client=?', (user['id'], record['client']))
+                        db.executemany('INSERT INTO knowledge_clients VALUES(?,?,?)',
+                                       [(key, user['id'], record['client']) for key in chosen])
                     if ADMIN_PASSWORD in scopes:
                         self.core.require(user['admin'], 403, '仅系统管理员可以授予改密权限。')
                     if user['account'].lower() == 'guest':
                         scopes = [scope for scope in scopes if scope != PROFILE_WRITE]
                     self.core.require(scopes, 403, '此账号没有请求的权限。')
                 except self.core.Problem as error:
-                    return self._render_consent(db, record, flow, params, session, error.message)
+                    return self._render_consent(db, record, flow, params, session, error.message,
+                                                library_user=user if saved.get('libraries_shown') and user is not None else None)
                 code = secrets.token_urlsafe(32)
                 expiry = int(time.time()) + CODE_SECONDS
                 data = AuthorizationCode(code='', scopes=scopes, expires_at=expiry, client_id=record['client'],
@@ -273,10 +297,15 @@ class OAuth:
         response.delete_cookie(FLOW_COOKIE, path='/moye/oauth', secure=self.secure, httponly=True, samesite='lax')
         return response
 
-    def _render_consent(self, db, record, flow, params, session, error=''):
+    def _render_consent(self, db, record, flow, params, session, error='', library_user=None):
         csrf = secrets.token_urlsafe(32)
-        data = params.model_dump(mode='json')
+        data = params.model_dump(mode='json', exclude={'consent_user', 'library_user', 'libraries_shown'})
+        if library_user is None and session and params.scopes == [READ_SCOPE]:
+            library_user = session
         data['consent_user'] = session['id'] if session else None
+        if library_user:
+            data['libraries_shown'] = True
+            data['library_user'] = library_user['id']
         db.execute('UPDATE oauth_flows SET csrf=?, params=? WHERE key=?',
                    (self.core.token_key(csrf), json.dumps(data), record['key']))
         row = db.execute('SELECT metadata FROM oauth_clients WHERE id=?', (record['client'],)).fetchone()
@@ -284,8 +313,16 @@ class OAuth:
         name = configured.client_name if configured else json.loads(row['metadata']).get('client_name') if row else None
         scopes = ''.join('<li>' + html.escape(SCOPE_LABELS[scope]) + '</li>' for scope in params.scopes)
         fields = '<p>授权账号：<strong>' + html.escape(session['account']) + '</strong></p>' if session else self.login_fields
-        title = '确认授权' if session else '账号登录'
-        approve = '确认授权' if session else '登录并授权'
+        if library_user:
+            choices = ''.join('<label><input type="checkbox" name="space_' + item['id'] + '"> ' +
+                              html.escape(item['name']) + '</label>' for item in self.knowledge.spaces(db, library_user))
+            fields = '<p>授权账号：' + html.escape(library_user['account']) + '</p><fieldset><legend>允许读取的知识库</legend>' + choices + '</fieldset>'
+            scopes = '<li>仅检索和引用所选知识库的已发布内容</li>'
+        elif READ_SCOPE in params.scopes and params.scopes != [READ_SCOPE]:
+            fields += ('<label>连接用途<select name="access_mode"><option value="library">只读知识库（下一步选择）</option>'
+                       '<option value="requested">按下方权限连接</option></select></label>')
+        title = '确认授权' if session or library_user else '账号登录'
+        approve = '确认授权' if session or library_user else '登录并授权'
         card = ('<h2>' + title + '</h2><p class="mcp-client">授权给 <strong>' + html.escape(name or record['client']) +
                 '</strong></p><form id="login-form" method="post" action="/moye/oauth/consent">'
                 '<input type="hidden" name="flow" value="' + flow + '"><input type="hidden" name="csrf" value="' + csrf +

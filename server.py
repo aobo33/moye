@@ -58,7 +58,7 @@ def new_password(value):
 
 
 def initialize():
-    from moye_knowledge import SCHEMA
+    from moye_knowledge import SCHEMA, initialize_search
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / 'doc').mkdir(exist_ok=True)
     (DATA / 'versions').mkdir(exist_ok=True)
@@ -91,6 +91,7 @@ def initialize():
             CREATE INDEX IF NOT EXISTS server_folders_user ON server_folders(uid);
         """)
         db.executescript(SCHEMA)
+        initialize_search(db)
         if not db.execute('SELECT 1 FROM users WHERE admin=1').fetchone():
             initial = os.environ.get('MOYE_INITIAL_ADMIN_PASSWORD')
             if initial is None and sys.stdin.isatty():
@@ -144,6 +145,8 @@ def revoke_authorizations(db, user_id):
     db.execute('DELETE FROM oauth_codes WHERE uid=?', (user_id,))
     db.execute('DELETE FROM skill_device_grants WHERE uid=?', (user_id,))
     db.execute('DELETE FROM knowledge_clients WHERE uid=?', (user_id,))
+    db.execute('DELETE FROM knowledge_client_filters WHERE uid=?', (user_id,))
+    db.execute("DELETE FROM oauth_flows WHERE json_extract(params,'$.library_user')=?", (user_id,))
 
 
 def set_password_hash(db, user_id, password_hash, keep_session=''):
@@ -465,6 +468,9 @@ class WebAPI:
             db.execute('DELETE FROM oauth_tokens WHERE uid=? AND client=?', (session['id'], client))
             db.execute("DELETE FROM oauth_codes WHERE uid=? AND json_extract(params,'$.client_id')=?", (session['id'], client))
             db.execute('DELETE FROM knowledge_clients WHERE uid=? AND client=?', (session['id'], client))
+            db.execute('DELETE FROM knowledge_client_filters WHERE uid=? AND client=?', (session['id'], client))
+            db.execute("DELETE FROM oauth_flows WHERE client=? AND json_extract(params,'$.library_user')=?",
+                       (client, session['id']))
             if client == 'moye-knowledge-skill':
                 db.execute('DELETE FROM skill_device_grants WHERE uid=?', (session['id'],))
             return {}

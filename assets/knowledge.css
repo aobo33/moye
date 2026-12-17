@@ -33,5 +33,11 @@ body:has(#knowledge-view.active) .header-actions>:is(#open-file,#new-document){d
   #knowledge-view h1{font-size:20px}
   #kb-search .kb-search-label{flex:1 1 130px;min-width:0}
   #kb-search input,#kb-search select{width:100%}
-  .main-nav:has([data-view=knowledge]:not([hidden])) .nav-item{font-size:9px}
 }
+.kb-options summary,.kb-settings summary{cursor:pointer;color:var(--green);font-weight:600;padding:8px 0}
+.kb-options[open] summary,.kb-settings[open] summary{margin-bottom:8px}
+.kb-fields textarea[name=rule]{min-height:9rem;font-family:inherit;line-height:1.6}
+.kb-body{max-width:100%;overflow-wrap:anywhere}
+.kb-body pre{overflow:auto}
+.kb-citation{border-inline-start:3px solid var(--green);margin:0 0 14px;padding:8px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.kb-fields [hidden]{display:none}

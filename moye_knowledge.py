@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import sqlite3
 import unicodedata
 import uuid
 from datetime import date, datetime, timezone
@@ -16,9 +17,8 @@ FIELD_LABELS = {'title':'知识标题', 'scenario':'适用场景', 'summary':'�
                 'rule':'判断方法', 'exceptions':'例外与人工复核条件', 'questions':'待确认问题',
                 'cases':'验证案例', 'rule_key':'规则标识', 'effective_on':'生效日期', 'expires_on':'失效日期'}
 FIELDS = {
-    'title': (160, True), 'scenario': (100, True), 'summary': (800, True),
-    'conditions': (4000, True), 'rule': (16000, True), 'exceptions': (4000, True),
-    'questions': (4000, False), 'cases': (6000, False), 'rule_key': (100, False),
+    'title': 160, 'scenario': 100, 'summary': 800, 'conditions': 4000, 'rule': 16000,
+    'exceptions': 4000, 'questions': 4000, 'cases': 6000, 'rule_key': 100,
 }
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS knowledge_spaces (
@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS knowledge_members (
     space TEXT NOT NULL, uid TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY(space, uid));
 CREATE TABLE IF NOT EXISTS knowledge_clients (
     space TEXT NOT NULL, uid TEXT NOT NULL, client TEXT NOT NULL, PRIMARY KEY(space, uid, client));
+CREATE TABLE IF NOT EXISTS knowledge_client_filters (
+    uid TEXT NOT NULL, client TEXT NOT NULL, PRIMARY KEY(uid, client));
 CREATE TABLE IF NOT EXISTS knowledge_cards (
     id TEXT PRIMARY KEY, space TEXT NOT NULL, author TEXT NOT NULL, created INTEGER NOT NULL,
     current INTEGER, archived INTEGER NOT NULL DEFAULT 0, package_card TEXT,
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS knowledge_versions (
 CREATE TABLE IF NOT EXISTS knowledge_feedback (
     id TEXT PRIMARY KEY, card TEXT NOT NULL, version INTEGER NOT NULL, author TEXT NOT NULL, created INTEGER NOT NULL,
     outcome TEXT NOT NULL, note TEXT NOT NULL, result TEXT NOT NULL, resolution TEXT, resolved_by TEXT);
+CREATE TABLE IF NOT EXISTS knowledge_indexed (card TEXT PRIMARY KEY, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_exports (
     space TEXT PRIMARY KEY, version INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS knowledge_cards_space ON knowledge_cards(space);
@@ -75,6 +78,71 @@ def terms(text):
     return tokens
 
 
+def passages(data):
+    """Stable locations within one immutable revision; preserve the quoted text."""
+    heading = data['title']
+    fence = None
+    first_heading = None
+    for line_number, line in enumerate(data['rule'].splitlines()):
+        stripped = line.strip()
+        marker = re.match(r'^(`{3,}|~{3,})', stripped)
+        if marker:
+            if fence is None:
+                fence = marker[1]
+            elif stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            continue
+        if not fence and re.match(r'^#{1,6}\s+', stripped):
+            heading = stripped.lstrip('#').strip()[:200]
+            if first_heading is None:
+                first_heading = (f'line-{line_number}-0', heading, stripped)
+            continue
+        if stripped:
+            for offset in range(0, len(stripped), 800):
+                yield f'line-{line_number}-{offset}', heading, stripped[offset:offset + 800]
+    if first_heading:
+        yield first_heading
+    elif not data['rule'].strip('`~ \n\t\r'):
+        yield 'line-0-0', heading, data['rule'][:800]
+    for field in ('conditions', 'exceptions', 'cases', 'summary', 'questions'):
+        value = data.get(field, '')
+        for offset in range(0, len(value), 800):
+            yield f'{field}-{offset}', FIELD_LABELS[field], value[offset:offset + 800]
+    for index, proof in enumerate(data.get('sources', [])):
+        value = proof['excerpt']
+        for offset in range(0, len(value), 800):
+            yield f'source-{index}-{offset}', proof.get('locator') or proof['title'], value[offset:offset + 800]
+
+
+def index_revision(db, card, version, data):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='knowledge_search'").fetchone():
+        return
+    db.execute('DELETE FROM knowledge_search WHERE card=?', (card,))
+    heading_terms = terms(' '.join(data[k] for k in ('title', 'summary', 'scenario')))
+    records = ((card, version, anchor, section, excerpt,
+                ' '.join(sorted(heading_terms | terms(section) | terms(excerpt))))
+               for anchor, section, excerpt in passages(data))
+    db.executemany('INSERT INTO knowledge_search VALUES(?,?,?,?,?,?)', records)
+    db.execute('INSERT OR REPLACE INTO knowledge_indexed VALUES(?,?)', (card, version))
+
+
+def initialize_search(db):
+    try:
+        db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_search USING fts5(
+                    card UNINDEXED, version UNINDEXED, anchor UNINDEXED, section UNINDEXED,
+                    excerpt UNINDEXED, lexemes)""")
+    except sqlite3.OperationalError as error:
+        if 'no such module: fts5' in str(error).lower():
+            return
+        raise
+    for card, version, raw in db.execute("""
+            SELECT c.id, v.version, v.data FROM knowledge_cards c
+            JOIN knowledge_versions v ON v.card=c.id AND v.version=c.current
+            LEFT JOIN knowledge_indexed i ON i.card=c.id AND i.version=v.version
+            WHERE i.card IS NULL"""):
+        index_revision(db, card, version, json.loads(raw))
+
+
 class Knowledge:
     def __init__(self, core, storage, base):
         self.core = core
@@ -103,11 +171,16 @@ class Knowledge:
             WHERE s.id=? AND (s.owner=? OR m.uid IS NOT NULL)
             """, (user['id'], user['id'], key, user['id'])).fetchone()
         self.require(row, 404, '找不到知识空间。')
-        if client is not None and row['kind'] != 'personal':
+        if client is not None and (row['kind'] != 'personal' or self.filtered(db, user, client)):
             granted = db.execute('SELECT 1 FROM knowledge_clients WHERE space=? AND uid=? AND client=?',
                                  (key, user['id'], client)).fetchone()
             self.require(granted, 404, '找不到知识空间。请在墨页向此 Agent 授权共享空间。')
         return dict(row)
+
+    @staticmethod
+    def filtered(db, user, client):
+        return db.execute('SELECT 1 FROM knowledge_client_filters WHERE uid=? AND client=?',
+                          (user['id'], client)).fetchone() is not None
 
     def spaces(self, db, user, client=None):
         self.personal(db, user)
@@ -116,10 +189,10 @@ class Knowledge:
                    CASE WHEN s.owner=? THEN 'owner' ELSE m.role END AS role
             FROM knowledge_spaces s LEFT JOIN knowledge_members m ON m.space=s.id AND m.uid=?
             WHERE (s.owner=? OR m.uid IS NOT NULL)
-            AND (? IS NULL OR s.kind='personal' OR EXISTS(
+            AND (? IS NULL OR (s.kind='personal' AND ?) OR EXISTS(
                 SELECT 1 FROM knowledge_clients g WHERE g.space=s.id AND g.uid=? AND g.client=?))
             ORDER BY s.kind='personal' DESC, s.name, s.id
-            """, (user['id'], user['id'], user['id'], client, user['id'], client))
+            """, (user['id'], user['id'], user['id'], client, not self.filtered(db, user, client), user['id'], client))
         return [dict(row) for row in rows]
 
     def create_space(self, db, user, kind, name):
@@ -155,22 +228,24 @@ class Knowledge:
         return self.members(db, user, key)
 
     def connections(self, db, user, key):
-        scope = self.space(db, user, key)
-        self.require(scope['kind'] != 'personal', 400, '个人空间使用 OAuth 知识权限。')
+        self.space(db, user, key)
         return [dict(row) for row in db.execute("""
             SELECT t.client AS id, CASE WHEN t.client='moye-knowledge-skill' THEN '墨页知识'
                ELSE COALESCE(json_extract(c.metadata,'$.client_name'),t.client) END AS name,
-               EXISTS(SELECT 1 FROM knowledge_clients g WHERE g.space=? AND g.uid=t.uid AND g.client=t.client) AS allowed
+               EXISTS(SELECT 1 FROM knowledge_clients g WHERE g.space=? AND g.uid=t.uid AND g.client=t.client) OR (? AND NOT EXISTS(SELECT 1 FROM knowledge_client_filters f WHERE f.uid=t.uid AND f.client=t.client)) AS allowed,
+               MAX((' '||t.scopes||' ') LIKE '% knowledge:read %') AS can_read
             FROM oauth_tokens t LEFT JOIN oauth_clients c ON t.client=c.id
             WHERE t.uid=? AND t.expires>? AND
               (' '||t.scopes||' ' LIKE '% knowledge:read %' OR
                ' '||t.scopes||' ' LIKE '% knowledge:submit %' OR ' '||t.scopes||' ' LIKE '% knowledge:feedback %')
             GROUP BY t.client ORDER BY name
-            """, (key, user['id'], now()))]
+            """, (key, key == user['id'], user['id'], now()))]
 
     def authorize_client(self, db, user, key, client, allowed):
         self.require(type(allowed) is bool and any(item['id'] == client for item in self.connections(db, user, key)),
                      400, '此 Agent 尚未获得知识权限。')
+        if key == user['id']:
+            db.execute('INSERT OR IGNORE INTO knowledge_client_filters VALUES(?,?)', (user['id'], client))
         args = (key, user['id'], client)
         if allowed:
             db.execute('INSERT OR IGNORE INTO knowledge_clients VALUES(?,?,?)', args)
@@ -180,8 +255,15 @@ class Knowledge:
 
     def content(self, body):
         self.require(isinstance(body, dict), 400, '知识卡内容格式无效。')
-        data = {field: self.string(body.get(field, ''), FIELD_LABELS[field], limit, required)
-                for field, (limit, required) in FIELDS.items()}
+        kind = body.get('content_type', 'rule')
+        self.require(kind in ('document', 'rule'), 400, '知识类型无效。')
+        data = {field: self.string(body.get(field, ''), FIELD_LABELS[field],
+                                   8 * 1024 * 1024 if field == 'rule' and kind == 'document' else limit,
+                                   field == 'rule')
+                for field, limit in FIELDS.items()}
+        data['content_type'] = kind
+        if not data['title']:
+            data['title'] = data['rule'].partition('\n')[0].lstrip('# ').strip()[:160] or '未命名经验'
         for field in ('effective_on', 'expires_on'):
             value = self.string(body.get(field, ''), FIELD_LABELS[field], 10)
             if value:
@@ -204,7 +286,7 @@ class Knowledge:
         return data
 
     def evidence(self, db, user, sources, *, documents=True, previous=()):
-        self.require(isinstance(sources, list) and 0 < len(sources) <= 12, 400, '请提供一至十二条来源证据。')
+        self.require(isinstance(sources, list) and len(sources) <= 12, 400, '最多可添加十二条来源证据。')
         result = []
         for item in sources:
             self.require(isinstance(item, dict), 400, '证据格式无效。')
@@ -301,7 +383,7 @@ class Knowledge:
                         continue
                     data['related'].append({**ref, 'url': self.link(ref['id'], ref['version']),
                                             'title': json.loads(linked['data'])['title']})
-        return {**data, 'id': row['id'], 'space_id': row['space'], 'space_name': row['space_name'],
+        return {**data, 'content_type': raw.get('content_type', 'rule'), 'id': row['id'], 'space_id': row['space'], 'space_name': row['space_name'],
                 'space_kind': row['space_kind'], 'version': row['version'], 'status': row['status'],
                 'availability': self.availability(row, raw) if row['status'] == 'published' else row['status'],
                 'can_edit': row['creator'] == user['id'],
@@ -349,7 +431,7 @@ class Knowledge:
             db.execute('INSERT INTO knowledge_cards(id,space,author,created) VALUES(?,?,?,?)',
                        (card, key, user['id'], now()))
             version = 1
-        data['sources'] = self.evidence(db, user, body.get('sources'), documents=documents, previous=previous)
+        data['sources'] = self.evidence(db, user, body.get('sources', []), documents=documents, previous=previous)
         status = 'pending' if client is not None or body.get('submit_for_review') is True else 'draft'
         db.execute('INSERT INTO knowledge_versions(card,version,status,data,author) VALUES(?,?,?,?,?)',
                    (card, version, status, json.dumps(data, ensure_ascii=False), user['id']))
@@ -376,6 +458,14 @@ class Knowledge:
         return self.submit(db, user, target, {**body, 'card_id': None, 'sources': [*chosen, *edited],
                                                'related': [], 'submit_for_review': True})
 
+    def check_publication(self, data, space_kind):
+        if data.get('content_type', 'rule') != 'rule' or space_kind == 'personal':
+            return
+        missing = [FIELD_LABELS[k] for k in ('conditions', 'exceptions', 'cases') if not data[k]]
+        if not data['sources']:
+            missing.append('来源证据')
+        self.require(not missing, 400, '发布正式规则请补充' + '、'.join(missing) + '。')
+
     def review(self, db, user, key, version, action, note):
         row = self.row(db, key, version)
         self.require(row, 404, '找不到待审核版本。')
@@ -386,7 +476,8 @@ class Knowledge:
         note = self.string(note, '审核意见', 2000, action == 'reject' or space['kind'] != 'personal')
         if action == 'publish':
             data = json.loads(row['data'])
-            self.require(space['kind'] == 'personal' or data['cases'], 400, '请补充验证案例后再发布。')
+            self.check_publication(data, space['kind'])
+            index_revision(db, key, version, data)
             db.execute('UPDATE knowledge_cards SET current=? WHERE id=?', (version, key))
         status = 'published' if action == 'publish' else 'rejected'
         db.execute('UPDATE knowledge_versions SET status=?,reviewed_by=?,review_note=?,published_at=? WHERE card=? AND version=?',
@@ -416,45 +507,73 @@ class Knowledge:
         scenario = normalize(self.string(scenario, '适用场景', 100))
         self.require(type(limit) is int and 1 <= limit <= 100, 400, '查询条数应为 1–100。')
         spaces = [self.space(db, user, key, client)] if key else self.spaces(db, user, client)
-        words = terms(query)
+        words = terms(query) - {'是否','怎么','如何','需要','什么','这个','请问','可以','我们'}
+        normalized_query = normalize(query)
+        indexed = words and db.execute("SELECT 1 FROM sqlite_master WHERE name='knowledge_search'").fetchone()
+        fts_query = ' OR '.join('"' + word.replace('"', '""') + '"' for word in sorted(words))
         groups = {}
         ranked = []
         inactive = set()
+        active_count = 0
         for space in spaces:
+            matches = {}
+            if indexed:
+                for hit in db.execute("""
+                        SELECT p.card,p.anchor,p.section,p.excerpt FROM knowledge_search p
+                        JOIN knowledge_cards c ON c.id=p.card AND c.current=p.version
+                        WHERE c.space=? AND knowledge_search MATCH ? ORDER BY p.rowid""", (space['id'], fts_query)):
+                    matches.setdefault(hit['card'], []).append((hit['anchor'], hit['section'], hit['excerpt']))
             rows = db.execute(f"""
                 SELECT {CARD_COLUMNS} FROM knowledge_cards c JOIN knowledge_spaces s ON s.id=c.space
                 JOIN knowledge_versions v ON v.card=c.id AND v.version=c.current WHERE c.space=?
                 """, (space['id'],))
             for row in rows:
                 data = json.loads(row['data'])
+                status = self.availability(row, data)
+                if status == 'active':
+                    active_count += 1
                 if scenario and scenario not in normalize(data['scenario']):
                     continue
-                status = self.availability(row, data)
                 group = normalize(data['rule_key'])
                 if group and status == 'active':
                     groups.setdefault(group, []).append((row, data))
                 heading = ' '.join(data[name] for name in ('title', 'scenario', 'summary'))
-                body = heading + ' ' + ' '.join(data[name] for name in ('rule', 'conditions', 'exceptions', 'cases'))
-                hits = words & terms(body) if words else set()
-                exact = bool(query and normalize(query) in normalize(body))
-                if query and not (exact or hits):
+                title_hits = words & terms(heading) if words else set()
+                best = None
+                best_score = -1
+                candidates = matches.get(row['id'], []) if indexed else passages(data)
+                for anchor, section, excerpt in candidates:
+                    score = 0
+                    if words:
+                        score = 3 * len(words & terms(excerpt)) + len(words & terms(section))
+                        if normalized_query in normalize(excerpt):
+                            score += 20
+                    if score > best_score:
+                        best_score = score
+                        best = {'passage': anchor, 'section': section, 'excerpt': excerpt}
+                    if not query:
+                        break
+                if best is None or (query and not (title_hits or best_score > 0)):
                     continue
                 if status != 'active' and not include_inactive:
                     inactive.add(status)
                     continue
-                score = len(hits) + 2 * len(words & terms(heading)) + 20 * exact
-                ranked.append((score, row))
+                ranked.append((best_score + 2 * len(title_hits), row, best))
         ranked.sort(key=lambda item: (item[0], item[1]['published_at'] or 0, item[1]['id']), reverse=True)
         results = []
-        for _, row in ranked[:limit]:
+        for _, row, match in ranked[:limit]:
             entry = self.output(db, user, row, client, full=False)
+            if match:
+                entry['citation'] = {**match, 'url': entry['url'] + '&' + urlencode({'passage': match['passage']})}
+            entry['exceptions'] = json.loads(row['data'])['exceptions']
             alternatives = groups.get(normalize(entry['rule_key']), [])
             entry['potential_conflicts'] = [
                 {'id': other['id'], 'version': other['version'], 'title': data['title'],
                  'space_name': other['space_name'], 'url': self.link(other['id'], other['version'])}
                 for other, data in alternatives if other['id'] != row['id']][:10]
             results.append(entry)
-        return {'results': results, 'inactive_matches': sorted(inactive)}
+        reason = '' if results else ('no_spaces' if not spaces else 'no_active_content' if not active_count else 'no_match')
+        return {'results': results, 'inactive_matches': sorted(inactive), 'empty_reason': reason}
 
     def feedback(self, db, user, key, version, outcome, note, result, client=None):
         row = self.row(db, key, version)
@@ -514,10 +633,42 @@ class Knowledge:
             if route == 'spaces':
                 return {'spaces': self.spaces(db, user)}
             if route == 'cards':
-                return self.search(db, user, query.get('q', ''), query.get('space'), query.get('scenario', ''),
-                                   include_inactive=True, limit=100)
+                q, key, scenario = query.get('q', ''), query.get('space'), query.get('scenario', '')
+                result = self.search(db, user, q, key, scenario, include_inactive=True, limit=100)
+                result['drafts'] = []
+                for row in db.execute(f"""
+                    SELECT {CARD_COLUMNS} FROM knowledge_cards c JOIN knowledge_spaces s ON s.id=c.space
+                    JOIN knowledge_versions v ON v.card=c.id
+                    LEFT JOIN knowledge_members m ON m.space=s.id AND m.uid=?
+                    WHERE (s.owner=? OR (m.role IS NOT NULL AND (m.role='reviewer' OR c.author=?)))
+                    AND NOT c.archived AND (? IS NULL OR c.space=?) AND v.status IN ('draft','pending','rejected')
+                    AND v.version=(SELECT MAX(version) FROM knowledge_versions WHERE card=c.id)
+                    ORDER BY c.created DESC
+                    """, (user['id'], user['id'], user['id'], key, key)):
+                    data = json.loads(row['data'])
+                    if (not scenario or normalize(scenario) in normalize(data['scenario'])) and (
+                        not q or normalize(q) in normalize(data['title'] + ' ' + data['rule'])):
+                        result['drafts'].append(self.output(db, user, row, full=False))
+                return result
             if route == 'card':
-                return self.get(db, user, query.get('id'), int(query['version']) if query.get('version') else None)
+                card = self.get(db, user, query.get('id'), int(query['version']) if query.get('version') else None)
+                if query.get('passage'):
+                    card['citation'] = next(({'section': heading, 'excerpt': excerpt} for anchor, heading, excerpt
+                                             in passages(card) if anchor == query['passage']), None)
+                return card
+            if route == 'source':
+                self.string(query.get('document_id'), '文档 ID', 128, True)
+                docs = self.storage.document(db, user, query.get('document_id'), None, None)
+                self.require(len(docs) == 1, 404, '找不到来源文档。')
+                return {'version': self.storage.version(docs[0][2])}
+            if route == 'trial':
+                client = query.get('client', '')
+                self.require(any(item['id'] == client for item in self.connections(db, user, user['id'])),
+                             403, '请选择已授权知识检索的连接。')
+                self.require(db.execute("SELECT 1 FROM oauth_tokens WHERE uid=? AND client=? AND expires>? AND "
+                                        "(' '||scopes||' ') LIKE '% knowledge:read %'",
+                                        (user['id'], client, now())).fetchone(), 403, '此连接没有知识读取权限。')
+                return self.search(db, user, query.get('q', ''), client=client, limit=5)
             if route == 'history':
                 return {'versions': self.history(db, user, query.get('id'))}
             if route == 'inbox':
@@ -537,6 +688,10 @@ class Knowledge:
             if route == 'connections':
                 return {'clients': self.authorize_client(db, user, key, body.get('client_id'), body.get('allowed'))}
             if route == 'submit':
+                if body.get('publish_now') is True:
+                    self.require(self.space(db, user, key)['kind'] == 'personal', 403, '共享知识请提交审核。')
+                    draft = self.submit(db, user, key, body)
+                    return self.review(db, user, draft['id'], draft['version'], 'publish', '')
                 return self.submit(db, user, key, body)
             if route in ('contribute', 'review', 'archive', 'feedback'):
                 self.require(type(version) is int and 0 < version <= 2**31 - 1, 400, '知识版本无效。')

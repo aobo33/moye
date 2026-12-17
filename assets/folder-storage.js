@@ -31,7 +31,7 @@ const MoyeFolderStorage = (() => {
       const saved = JSON.stringify(disk);
       const binding = remembered.find(entry => entry.key === key);
       const excluded = binding?.excluded || [];
-      const displayFolders = singleFolder(key) ? [{id:'root', name:disk.folderDisplayName || target.label}] : disk.folders.filter(f => !excluded.includes(f.id));
+      const displayFolders = singleFolder(key) ? [{id:'root', name:disk.folderDisplayName || binding?.name || target.label}] : disk.folders.filter(f => !excluded.includes(f.id));
       const folders = displayFolders.map(f => ({...f, id:localStore ? localId(key, f.id) : f.id, storage:key}));
       const documents = disk.documents.flatMap(d => {
         let id = d.id;
@@ -128,6 +128,21 @@ const MoyeFolderStorage = (() => {
         await MoyeDirectory.preference(userId, {mounts:await change(current)});
       });
     }
+    const canReconnect = folder => !fixed && !!folder && singleFolder(folder.storage) &&
+      (missing.has(folder.id) || foreign.has(folder.id));
+
+    async function reconnect(folder, handle) {
+      if (!canReconnect(folder)) throw new Error('此目录无法重新关联。');
+      await local(handle, true);
+      await changeBindings(async current => {
+        for (const entry of current) {
+          if (entry.key === folder.storage) throw new Error('此目录已在另一个窗口关联，请刷新。');
+          if (await handle.isSameEntry(entry.handle)) throw new Error('选择的本机文件夹已关联到「我的文档」中的其他目录。');
+        }
+        return [...current, {key:folder.storage, handle, name:folder.name}];
+      });
+    }
+
     async function attach(handle, name, existingDocs, path) {
       const target = await local(handle, true);
       const key = crypto.randomUUID();
@@ -339,7 +354,7 @@ const MoyeFolderStorage = (() => {
       catch (_) { /* Saving Markdown does not require browser selection history. */ }
     }
     const fixedKey = remembered.find(entry => entry.key === 'legacy')?.key || 'cloud';
-    return {workspace, save, checkRead, attach, relocate, recordPath, knownPath, fixed, fixedKey,
+    return {workspace, save, checkRead, attach, relocate, recordPath, knownPath, fixed, fixedKey, canReconnect, reconnect,
       catalogChanged:!!deviceId && JSON.stringify(catalog(workspace.folders)) !== JSON.stringify(deviceFolders),
       unavailable:folder => !!folder && (foreign.has(folder.id) || missing.has(folder.id) || failed.has(folder.storage)),
       failure:folder => foreign.has(folder.id) ? '本地目录仅适合当前设备使用，跨设备无法读取' : missing.has(folder.id) ? '当前浏览器没有此目录的授权记录。' : failed.get(folder.storage)?.message,

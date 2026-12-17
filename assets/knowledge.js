@@ -13,6 +13,7 @@
     conditions:['适用条件',4000], rule:['判断方法（Markdown）',16000], exceptions:['例外与人工复核条件',4000],
     questions:['待确认问题',4000], cases:['验证案例',6000], rule_key:['规则标识（用于识别可能冲突）',100],
   };
+  const typeName = card => card.content_type === 'document' ? '经验资料' : '正式规则';
   const option = (value, label) => `<option value="${escape(value)}">${escape(label)}</option>`;
   const button = (name, label, primary = false) =>
     `<button type="button" class="button ${primary ? 'button-primary' : 'button-outline'}" data-action="${name}">${label}</button>`;
@@ -30,7 +31,6 @@
     return `<label>${label}${area ? `<textarea ${attrs}>${escape(value)}</textarea>`
       : `<input ${attrs} value="${escape(value)}">`}</label>`;
   };
-  const asVersion = value => Number(value);
   let identity, ui, spaces = [], selected = '', generation = 0;
   let mode = 'spaces';
   let query = '', scenario = '';
@@ -59,7 +59,7 @@
     const params = new URLSearchParams(location.search);
     if (user && params.has('knowledge')) {
       ui.navigate('knowledge');
-      safe(() => openCard(params.get('knowledge'), params.get('version')));
+      safe(() => openCard(params.get('knowledge'), params.get('version'), params.get('passage')));
     }
   }
 
@@ -84,12 +84,14 @@
       const form = $('#dialog-content .kb-form');
       form.onsubmit = async event => {
         event.preventDefault();
-        const submitButton = form.querySelector('button[type=submit]');
-        submitButton.disabled = true;
+        const submitButtons = form.querySelectorAll('button[type=submit]');
+        if (form.dataset.saving) return;
+        form.dataset.saving = 'true';
+        submitButtons.forEach(button => button.disabled = true);
         form.querySelector('.kb-error').textContent = '';
-        try { await submit(Object.fromEntries(new FormData(form)), form); }
+        try { await submit(Object.fromEntries(new FormData(form)), form, event.submitter?.value); }
         catch (error) { form.querySelector('.kb-error').textContent = error.message; }
-        finally { submitButton.disabled = false; }
+        finally { delete form.dataset.saving; submitButtons.forEach(button => button.disabled = false); }
       };
     });
   }
@@ -115,7 +117,7 @@
     const data = await api('spaces');
     if (turn !== generation) return;
     spaces = data.spaces;
-    $('#kb-heading').textContent = mode === 'inbox' ? '待我处理' : '知识空间';
+    $('#kb-heading').textContent = mode === 'inbox' ? '待我处理' : '知识库';
     $('#kb-controls').hidden = mode === 'inbox';
     const list = $('#kb-list');
     if (mode === 'inbox') {
@@ -133,20 +135,21 @@
     $('#kb-scenario').value = scenario;
     const commands = $('#kb-space-actions');
     commands.innerHTML = actions([
-      button('new', '新建知识卡', true),
+      button('new', '添加内容', true), button('connect', '连接 AI'),
       ...(space && space.kind !== 'personal' ? [button('clients', 'Agent 授权')] : []),
       ...(space?.role === 'owner' && space.kind !== 'personal' ? [button('members', '空间成员')] : []),
       ...(space?.kind === 'industry' && !space.package_id && ['owner','reviewer'].includes(space.role) ? [button('export', '导出知识包')] : []),
     ]);
     if (!writable().length) commands.querySelector('[data-action=new]').hidden = true;
-    bind(commands, 'new', () => editCard({}, space?.id));
+    bind(commands, 'new', () => addContent(space?.id));
+    bind(commands, 'connect', connectAI);
     bind(commands, 'clients', () => manageClients(space));
     bind(commands, 'members', () => manageMembers(space));
     bind(commands, 'export', () => exportPackage(space));
     const response = await api('cards', {q:query, scenario, ...(selected ? {space:selected} : {})});
     if (turn !== generation) return;
     list.replaceChildren();
-    appendCards(list, response.results, '当前没有匹配的知识卡。草稿和待审核条目可在「待我处理」查看。');
+    appendCards(list, [...(response.drafts || []), ...response.results], query ? '没有找到匹配的内容。' : '可从已有文档收录内容，也可以直接写下一段经验。');
   }
 
   function appendCards(container, cards, empty) {
@@ -157,11 +160,11 @@
     for (const card of cards) {
       const tile = document.createElement('article');
       tile.className = 'kb-card';
-      tile.innerHTML = `<p class="kb-meta">${escape(card.space_name)} · ${escape(card.scenario)} · V${card.version}
+      tile.innerHTML = `<p class="kb-meta">${escape(card.space_name)} · ${typeName(card)}${card.scenario ? ' · ' + escape(card.scenario) : ''} · V${card.version}
         · ${statusName[card.availability] || ''}</p><h3><button type="button">${escape(card.title)}</button></h3>
-        <p>${escape(card.summary)}</p>`;
+        <p>${escape(card.citation?.excerpt || card.summary || '')}</p>`;
       if (card.potential_conflicts?.length) tile.insertAdjacentHTML('beforeend', '<p class="kb-meta">有同一规则标识的其他知识，请核对适用范围。</p>');
-      tile.querySelector('button').onclick = () => safe(() => openCard(card.id, card.version));
+      tile.querySelector('button').onclick = () => safe(() => openCard(card.id, card.version, query && card.citation?.passage));
       container.append(tile);
     }
   }
@@ -191,14 +194,29 @@
 
   const writable = () => spaces.filter(space => !space.package_id && ['owner','reviewer','editor'].includes(space.role));
 
-  async function fromDocument(source) {
-    spaces = (await api('spaces')).spaces;
-    editCard({sources:[source]}, null);
+  function addContent(target) {
+    const docs = ui.documents();
+    ui.dialog('添加内容', '<div class="kb-fields">' + button('write', '写下或粘贴经验', true) +
+      (docs.length ? select('document','从我的文档选择', docs.map(d => option(d.id, d.folder + ' / ' + d.title))) +
+      button('import-doc', '收录所选文档') : '<p>当前没有可收录的文档。</p>') + '</div>', () => {
+      const root = $('#dialog-content');
+      bind(root, 'write', () => editCard({content_type:'document'}, target));
+      bind(root, 'import-doc', () => ui.collect(root.querySelector('[name=document]').value, target));
+    });
   }
 
-  async function openCard(id, version) {
+  async function fromDocument(source, content, target) {
+    spaces = (await api('spaces')).spaces;
+    if (source.document_id) {
+      source.document_version = (await api('source', {document_id:source.document_id})).version;
+    }
+    editCard({content_type:'document',title:source.title,rule:content,sources:[source]}, target);
+  }
+
+  async function openCard(id, version, passage) {
     if (!spaces.length) spaces = (await api('spaces')).spaces;
-    const [card, history] = await Promise.all([api('card', {id, ...(version ? {version} : {})}), api('history', {id})]);
+    const [card, history] = await Promise.all([
+      api('card', {id, ...(version ? {version} : {}), ...(passage ? {passage} : {})}), api('history', {id})]);
     const space = spaces.find(item => item.id === card.space_id);
     const reviewer = ['owner','reviewer'].includes(space?.role) && !space?.package_id;
     const latest = history.versions[0]?.version;
@@ -209,9 +227,12 @@
       (reviewer && card.status === 'published') && (
         card.space_kind === 'personal' && target.kind === 'enterprise' ||
         card.space_kind === 'enterprise' && target.kind === 'industry'));
-    const body = `<div class="kb-detail"><p class="kb-meta">${escape(card.space_name)} · ${escape(card.scenario)}
+    const body = `<div class="kb-detail"><p class="kb-meta">${escape(card.space_name)} · ${typeName(card)}${card.scenario ? ' · ' + escape(card.scenario) : ''}
       · V${card.version} · ${statusName[card.availability] || ''}</p>` +
-      Object.entries(fields).slice(2).filter(([key]) => card[key]).map(([key,[label]]) =>
+      (card.citation ? '<blockquote class="kb-citation"><strong>' + escape(card.citation.section) +
+        '</strong><p>' + escape(card.citation.excerpt) + '</p></blockquote>' : '') +
+      '<div class="markdown-content kb-body"></div>' +
+      Object.entries(fields).slice(2).filter(([key]) => key !== 'rule' && card[key]).map(([key,[label]]) =>
         `<h3>${label}</h3><div class="kb-text">${escape(card[key])}</div>`).join('') +
       `<h3>生效范围</h3><p>${escape(card.effective_on || '发布后')} 至 ${escape(card.expires_on || '长期有效')}</p>` +
       (card.package ? `<p>行业知识包 V${card.package.version} · 发布方卡片 V${card.package.card_version}</p>` : '') +
@@ -223,14 +244,15 @@
         <div class="kb-fields">${select('version','版本记录',history.versions.map(item =>
           option(item.version, `V${item.version} · ${statusName[item.status] || item.status}`)))}</div>
         ${actions([
-          ...(canEdit ? [button('edit', '编辑新版本', true)] : []),
-          ...(canReview ? [button('publish', '审核发布', true),button('reject', '退回')] : []),
+          ...(canEdit ? [button('edit', card.status === 'published' ? '编辑新版本' : '继续编辑', true)] : []),
+          ...(canReview ? [button('publish', card.space_kind === 'personal' ? '发布到个人库' : '审核发布', true),button('reject', '退回')] : []),
           ...(card.status === 'published' ? [button('feedback', '提交反馈'), button('cite', '复制版本链接')] : []),
           ...(availableTargets.length ? [button('contribute', '贡献到上一级')] : []),
           ...(reviewer && ['active','expired','scheduled'].includes(card.availability) ? [button('archive', '归档')] : []),
         ])}</div>`;
     ui.dialog(card.title, body, () => {
       const root = $('#dialog-content');
+      root.querySelector('.kb-body').append(ui.markdown(card.rule));
       const selectVersion = root.querySelector('[name=version]');
       selectVersion.value = card.version;
       selectVersion.onchange = () => safe(() => openCard(id, selectVersion.value));
@@ -260,11 +282,10 @@
       ${textField('source_title', '来源标题', 255, source.title, true)}
       ${textField('source_locator', '章节或位置', 200, source.locator)}
       ${textField('source_excerpt', '原文摘录', 4000, source.excerpt, true, true)}
-      <input name="source_doc" type="hidden" value="${escape(source.document_id)}">
+      <input name="source_doc" type="hidden" data-version="${escape(source.document_version || '')}" value="${escape(source.document_id)}">
       ${button('remove-source', '移除这条证据')}</fieldset>`).join('');
     for (const item of list.querySelectorAll('[data-evidence]')) bind(item, 'remove-source', () => {
-      if (list.children.length > 1) item.remove();
-      else ui.toast('请保留至少一条来源证据。', true);
+      item.remove();
     });
   }
 
@@ -274,6 +295,7 @@
       locator:item.querySelector('[name=source_locator]').value,
       excerpt:item.querySelector('[name=source_excerpt]').value,
       document_id:item.querySelector('[name=source_doc]').value,
+      document_version:item.querySelector('[name=source_doc]').dataset.version,
     }));
   }
 
@@ -289,13 +311,18 @@
     const related = (card.related || []).map(item => item.id + ':' + item.version).join('\n');
     const relatedField = transfer ? '' : textField('related', '关联卡片（每行一个知识版本链接，或 卡片ID:版本号）', 600, related, false, true);
     const content = select('space_id','目标知识空间',targets.map(item => option(item.id,item.name))) +
-      Object.entries(fields).map(([key,[label,len]], index) =>
-        textField(key,label,len,card[key],index < 6,len > 400)).join('') + dates + relatedField +
-      evidenceChoices + '<div class="kb-source-fields"></div>' + button('add-source','添加证据') +
+      textField('rule','正文（Markdown）',8*1024*1024,card.rule,true,true) +
+      textField('title','标题（可选）',160,card.title) +
+      (card.sources?.length ? '<p class="kb-meta">来源 · ' + escape(card.sources[0].title) + ' ' +
+        escape(card.sources[0].locator) + '</p>' : '') +
+      '<details class="kb-options"><summary>发布设置与来源</summary><div class="kb-fields">' +
+      select('content_type','内容类型',[option('document','经验或参考资料'),option('rule','正式规则')]) +
+      Object.entries(fields).filter(([key]) => !['rule','title'].includes(key)).map(([key,[label,len]]) =>
+        textField(key,label,len,card[key],false,len > 400)).join('') + dates + relatedField +
+      evidenceChoices + '<div class="kb-source-fields"></div>' + button('add-source','添加证据') + '</div></details>' +
       (sanitized ? '<label class="kb-check"><input type="checkbox" name="sanitized" required>已复核卡片与证据，适合跨企业共享</label>' : '') +
-      (!transfer ? '<label class="kb-check" data-sharing><input type="checkbox" name="share_confirm">已复核卡片和证据，适合该空间成员查看</label>' +
-        '<label class="kb-check"><input type="checkbox" name="submit_for_review">保存并进入审核</label>' : '');
-    form(transfer ? '贡献知识草稿' : card.id ? '编辑知识版本' : '新建知识卡', content, async (data, form) => {
+      (!transfer ? '<label class="kb-check" data-sharing><input type="checkbox" name="share_confirm">已核对正文和来源，适合共享到所选知识库</label>' : '');
+    form(transfer ? '贡献知识草稿' : card.id ? '编辑知识版本' : '加入知识库', content, async (data, form, action) => {
       const related = (data.related || '').split(/\n/).map(line => line.trim()).filter(Boolean).map(line => {
         if (line.includes('?')) {
           const params = new URL(line, location.href).searchParams;
@@ -314,24 +341,32 @@
         ? await post('contribute', {...data, sources, card_id:transfer.original.id, version:transfer.original.version,
           evidence_indexes:new FormData(form).getAll('evidence_choice').map(Number), sanitized:data.sanitized === 'on'})
         : await post('submit', {...data, sources, related, card_id:card.id, base_version:card.base_version,
-          submit_for_review:data.submit_for_review === 'on'});
-      ui.navigate('knowledge-inbox');
+          submit_for_review:action === 'review', publish_now:action === 'publish'});
+      selected = data.space_id;
+      ui.navigate('knowledge');
       await openCard(result.id, result.version);
-    }, transfer ? '提交审核' : '保存知识版本');
+    }, transfer ? '提交审核' : '保存草稿');
     const root = $('#dialog-content');
     const list = root.querySelector('.kb-source-fields');
     const spaceInput = root.querySelector('[name=space_id]');
     if (target && targets.some(item => item.id === target)) spaceInput.value = target;
     const share = root.querySelector('[data-sharing]');
     if (share) {
+      const submitAction = document.createElement('button');
+      submitAction.type = 'submit';
+      submitAction.className = 'button button-outline';
+      root.querySelector('.kb-form .kb-actions').append(submitAction);
       function reflectTarget() {
         share.hidden = spaces.find(item => item.id === spaceInput.value)?.kind === 'personal';
         share.querySelector('input').checked = false;
+        submitAction.value = share.hidden ? 'publish' : 'review';
+        submitAction.textContent = share.hidden ? '发布到个人库' : '提交审核';
       }
       spaceInput.onchange = reflectTarget;
       reflectTarget();
     }
-    sourcesHTML(card.sources?.length ? card.sources : transfer && !sanitized ? [] : [{}], list);
+    root.querySelector('[name=content_type]').value = card.content_type || 'rule';
+    sourcesHTML(card.sources || [], list);
     bind(root, 'add-source', () => {
       const saved = readSources(root);
       if (saved.length >= 12) return ui.toast('最多添加 12 条证据。', true);
@@ -343,10 +378,27 @@
   function contributeCard(original, targets) {
     const draft = original.space_kind === 'enterprise' ? {} : Object.fromEntries(
       Object.keys(fields).map(key => [key, original[key]]));
+    draft.content_type = original.content_type;
     editCard(draft, null, {original, targets});
   }
 
-  function reviewCard(card, action) {
+  async function reviewCard(card, action) {
+    if (action === 'publish' && card.space_kind === 'personal') {
+      await post('review', {action,card_id:card.id,version:card.version});
+      await openCard(card.id, card.version);
+      await render();
+      return;
+    }
+    if (action === 'publish' && card.space_kind !== 'personal' && card.content_type === 'rule') {
+      const missing = ['conditions','exceptions','cases'].filter(key => !card[key]).map(key => fields[key][0]);
+      if (!card.sources.length) missing.push('来源证据');
+      if (missing.length) {
+        ui.toast('请在发布设置中补充' + missing.join('、'), true);
+        editCard({...card,base_version:card.version},card.space_id);
+        $('#dialog-content .kb-options').open = true;
+        return;
+      }
+    }
     form(action === 'publish' ? '审核发布' : '退回知识版本',
       textField('note','审核意见',2000,'',action === 'reject' || card.space_kind !== 'personal',true), async data => {
         await post('review', {...data,action,card_id:card.id,version:card.version});
@@ -372,6 +424,44 @@
       if (data.role === 'remove' && !confirm('确认移除此成员的空间访问权限？')) return;
       await post('members', {...data,space_id:space.id});
       await manageMembers(space);
+    });
+  }
+
+  async function connectAI() {
+    const personal = spaces.find(space => space.kind === 'personal');
+    const {clients} = await api('connections', {space:personal.id});
+    const endpoint = new URL('mcp', location.href).href;
+    const available = clients.filter(client => client.can_read);
+    ui.dialog('连接 AI', '<div class="kb-fields"><p>在 PrivSeek 或其他 Agent 中添加远程 MCP 服务，选择 Streamable HTTP 和 OAuth 登录。</p>' +
+      '<a class="button button-outline" href="connectors/privseek.zip" download>下载 PrivSeek 连接器</a>' +
+      (['localhost','127.0.0.1','[::1]'].includes(location.hostname) ? '<p>当前是本机地址。云端 PrivSeek 请使用其可访问的 HTTPS 墨页站点下载连接器。</p>' : '') +
+      '<label>MCP 服务地址<input readonly value="' + escape(endpoint) + '"></label>' +
+      '<p>选择「只读知识库」，勾选可读取的库。连接后可在这里试问，核对 Agent 能引用的原文。</p>' +
+      (clients.length ? select('space','管理知识库授权',spaces.map(s => option(s.id,s.name))) +
+        button('manage','查看或修改授权') : '<p class="kb-empty">当前没有获得知识权限的连接。</p>') +
+      (available.length ? '<form class="kb-fields" id="kb-trial">' +
+        select('client','试问使用的连接',available.map(c => option(c.id,c.name))) +
+        textField('question','业务问题',400,'',true) + '<button class="button button-primary">试问</button>' +
+        '</form><div id="kb-trial-results" aria-live="polite"></div>' : '') + '</div>', () => {
+      const root = $('#dialog-content');
+      bind(root, 'manage', () => manageClients(spaces.find(s => s.id === root.querySelector('[name=space]').value)));
+      const trial = root.querySelector('#kb-trial');
+      if (!trial) return;
+      trial.onsubmit = async event => {
+        event.preventDefault();
+        const results = root.querySelector('#kb-trial-results');
+        const btn = trial.querySelector('button');
+        btn.disabled = true;
+        results.textContent = '正在检索…';
+        try {
+          const {results:items, empty_reason} = await api('trial',{client:trial.elements.client.value,q:trial.elements.question.value});
+          const reasons = {no_spaces:'此连接尚未获准读取任何知识库。',no_active_content:'获准的知识库暂无生效内容。',no_match:'没有找到能支持此问题的依据。'};
+          results.innerHTML = items.length ? items.map(item => '<article class="kb-card"><strong>' +
+            link(item.citation.url, item.title + ' · V' + item.version) + '</strong><p>' + escape(item.citation.section) +
+            '</p><blockquote>' + escape(item.citation.excerpt) + '</blockquote></article>').join('') : escape(reasons[empty_reason]);
+        } catch (error) { results.textContent = error.message; }
+        finally { btn.disabled = false; }
+      };
     });
   }
 

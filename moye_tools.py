@@ -1,5 +1,6 @@
 """The MCP tool surface for a single authorized 墨页 account."""
 import json
+import re
 import subprocess
 import time
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from moye_oauth import ADMIN_PASSWORD, CONVERT, PROFILE_READ, PROFILE_WRITE, WORKSPACE_READ, WORKSPACE_WRITE
-from moye_knowledge import FEEDBACK_SCOPE, READ_SCOPE, SUBMIT_SCOPE
+from moye_knowledge import FEEDBACK_SCOPE, READ_SCOPE, SUBMIT_SCOPE, passages
 from moye_storage import normalized
 
 PAGE_SIZE = Annotated[int, Field(ge=1, le=100)]
@@ -29,7 +30,7 @@ CODES = {400: 'INVALID_INPUT', 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_
 
 def build_tools(core, oauth, storage, knowledge):
     mcp = MCPServer('moye', title='墨页文档', version='1.5.0', website_url=oauth.base + '/',
-                    instructions='操作当前墨页账号的云盘和已授权的服务器本地目录。电脑浏览器绑定的本地目录不在此服务中。',
+                    instructions='业务问题请用 search_knowledge 检索知识库，核对条件、例外，引用 citation.url。资料不足时说明缺少的依据。文档读写使用独立的工作区权限。',
                     token_verifier=oauth, auth=AuthSettings(issuer_url=oauth.base, resource_server_url=oauth.resource,
                                                           validate_token_resource=True))
 
@@ -163,20 +164,40 @@ def build_tools(core, oauth, storage, knowledge):
 
     @mcp.tool(annotations=READ)
     def search(query: str) -> CallToolResult:
-        """按名称检索墨页文档并返回可引用的链接。"""
-        with access(WORKSPACE_READ) as (db, user):
-            items = results(db, user, None, query, [])[:30]
-            payload = {'results': [{'id': doc['id'], 'title': doc['title'], 'url': document_url(doc['id'])}
-                                   for doc in items]}
-            return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
+        """检索墨页文档。只读知识连接可直接传业务问题，取得固定版本的引用。"""
+        token = get_access_token()
+        if READ_SCOPE in token.scopes and WORKSPACE_READ not in token.scopes:
+            with access(READ_SCOPE) as (db, user):
+                hits = knowledge.search(db, user, query, client=token.client_id, limit=30)
+                payload = {'results': [{'id': f"kb:{i['id']}:{i['version']}:{i['citation']['passage']}",
+                                        'title': i['title'], 'url': i['citation']['url']} for i in hits['results']]}
+        else:
+            with access(WORKSPACE_READ) as (db, user):
+                items = results(db, user, None, query, [])[:30]
+                payload = {'results': [{'id': doc['id'], 'title': doc['title'], 'url': document_url(doc['id'])}
+                                       for doc in items]}
+        return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
 
     @mcp.tool(annotations=READ)
     def fetch(id: str) -> CallToolResult:
-        """使用检索结果中的 ID 读取一篇 Markdown 文档。"""
-        with access(WORKSPACE_READ) as (db, user):
-            doc = read_document(db, user, id, None, None, None)
-            payload = {'id': doc['id'], 'title': doc['title'], 'text': doc['content'], 'url': doc['url']}
-            return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
+        """使用 search 的结果 ID 读取 Markdown 文档或被引用的知识段落。"""
+        ref = re.fullmatch(r'kb:([0-9a-f]{32}):([0-9]{1,10}):([a-z0-9-]{1,80})', id)
+        if ref:
+            with access(READ_SCOPE) as (db, user):
+                key, version, anchor = ref.groups()
+                card = knowledge.get(db, user, key, int(version), get_access_token().client_id, documents=False)
+                excerpt = next((text for a, _, text in passages(card) if a == anchor), None)
+                core.require(excerpt is not None, 404, '找不到引用段落。')
+                payload = {'id': id, 'title': card['title'], 'text': excerpt,
+                           'url': card['url'] + '&' + urlencode({'passage': anchor}),
+                           'metadata': {'version': card['version'], 'content_type': card['content_type'],
+                                        'availability': card['availability'], 'conditions': card['conditions'],
+                                        'exceptions': card['exceptions']}}
+        else:
+            with access(WORKSPACE_READ) as (db, user):
+                doc = read_document(db, user, id, None, None, None)
+                payload = {'id': doc['id'], 'title': doc['title'], 'text': doc['content'], 'url': doc['url']}
+        return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))])
 
     @mcp.tool(annotations=READ)
     def list_knowledge_spaces() -> dict:
@@ -187,7 +208,7 @@ def build_tools(core, oauth, storage, knowledge):
     @mcp.tool(annotations=READ)
     def search_knowledge(query: str, space_id: str | None = None, scenario: str = '',
                          limit: PAGE_SIZE = 20) -> dict:
-        """按问题和场景检索有效的发布知识，返回版本以及可能冲突的规则。"""
+        """直接传入业务问题。使用 citation.excerpt 和 citation.url 引用命中的生效版本。核对条件、例外和冲突，缺少依据时指出待核对信息。"""
         with access(READ_SCOPE) as (db, user):
             return knowledge.search(db, user, query, space_id, scenario, limit, get_access_token().client_id)
 
@@ -200,14 +221,16 @@ def build_tools(core, oauth, storage, knowledge):
                                  documents=WORKSPACE_READ in token.scopes)
 
     @mcp.tool(annotations=CREATE)
-    def submit_knowledge(space_id: str, title: str, scenario: str, summary: str,
-                         conditions: str, rule: str, exceptions: str, sources: list[dict],
+    def submit_knowledge(space_id: str, rule: str, title: str = '', scenario: str = '', summary: str = '',
+                         conditions: str = '', exceptions: str = '', sources: list[dict] | None = None,
                          questions: str = '', cases: str = '', rule_key: str = '',
                          effective_on: str = '', expires_on: str = '', related: list[dict] | None = None,
-                         card_id: str | None = None, base_version: int | None = None) -> dict:
+                         card_id: str | None = None, base_version: int | None = None,
+                         content_type: Literal['document', 'rule'] = 'rule') -> dict:
         """提交需人工审核的知识草稿。来源包含 title、excerpt、可选 locator，亦可传 document_id 和 document_version。"""
         body = dict(locals())
         body['related'] = related or []
+        body['sources'] = sources or []
         with access(SUBMIT_SCOPE) as (db, user):
             token = get_access_token()
             if body['related']:

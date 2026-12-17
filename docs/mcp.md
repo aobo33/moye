@@ -85,14 +85,16 @@ Skill 使用 Python 3.9+，并要求宿主脚本可以访问所选墨页站点�
 
 ## 知识工作台工具
 
-在已有的 `/moye/mcp` 上请求下列知识权限。已有连接可重新授权所需范围。个人空间直接使用知识权限。企业或行业空间还需要账号有成员权限，并在该空间的「Agent 授权」中允许对应客户端。
+远程客户端连接现有的 `/moye/mcp`，使用 Streamable HTTP 和 OAuth。检索用途只需 `knowledge:read`。在授权页选择只读知识库并勾选允许读取的空间。已在使用的文档连接可重新授权；此前按空间分配的权限可在「知识库 → 连接 AI」查看与调整。读者权限、所选知识库和发布状态共同决定检索范围。
 
 | 工具 | 用途 | 权限 |
 | --- | --- | --- |
 | `list_knowledge_spaces` | 列出获准读取的知识空间 | `knowledge:read` |
-| `search_knowledge` | 使用 `query` 搜索已生效的知识卡，可加 `space_id` 和 `scenario` | `knowledge:read` |
+| `search_knowledge` | 直接传业务问题。命中返回 `citation.section`、`excerpt`、固定版本的 `citation.url`、内容类型、条件和例外。可加 `space_id` 和 `scenario` | `knowledge:read` |
 | `get_knowledge` | 使用 `card_id` 和可选 `version` 获取条件、规则、来源、有效状态与版本链接 | `knowledge:read` |
 | `submit_knowledge` | 提交目标空间、场景、规则和证据。修订时增加 `card_id` 和 `base_version` | `knowledge:submit` |
 | `submit_feedback` | 按卡片及引用版本记录采纳、调整、驳回或反例 | `knowledge:feedback` |
+
+只使用通用 `search` 和 `fetch` 的只读知识客户端也能按业务问题检索，取得带固定版本链接的原文片段。有文档读取权限的连接沿用原有文档搜索行为。
 
 文档证据的定位使用 `document_id`、`document_version`、可选的 `locator` 和逐字 `excerpt`，读取与验证原文需另有 `workspace:read`。关联卡片需 `knowledge:read`。已发布的摘录可在目标知识空间内引用，原文链接仍由原文权限控制。旧版本可按版本号追溯。对同一规则标识命中的多条规则，请核对其场景和适用范围。
