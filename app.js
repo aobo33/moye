@@ -6,7 +6,10 @@
   const STORAGE_KEY = 'moye.workspace.v1';
   const DEFAULT_FOLDER_ID = 'default';
   const MAX_FILE_SIZE = 8 * 1024 * 1024;
+  const shared = document.body.classList.contains('share-page');
+  let reader;
   const icons = {
+    share: '<path d="M14 4h6v6M20 4 9 15M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
     edit: '<path d="M12 20H4V4h10M15 4l5 5M9 15l1-5L18 2l4 4-8 8z"/>',
     code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
     convert: '<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>',
@@ -183,7 +186,7 @@
       dirty = true;
       setSaveStatus(error.message, true);
       $('#retry-save').hidden = false;
-      if (!activeDoc()) toast(error.message, true);
+      if (!activeDoc() || error.status === 409) toast(error.message, true);
       throw error;
     }).finally(() => { writing = null; });
     return writing;
@@ -304,6 +307,9 @@
     const folder = state.folders.find((item) => item.id === (doc ? doc.folderId : state.activeFolderId));
     const failed = unreadable(folder);
     for (const id of ['#new-document','#sidebar-new','#empty-new-document','#open-file']) $(id).disabled = failed;
+    $('#share-document').hidden = !destination || !doc;
+    $('#share-document').disabled = failed;
+    MoyeSharing.update(destination && storageKey(folder) === 'cloud' ? doc?.id : null);
     $('#empty-new-document').hidden = failed;
     $('#unreadable-folder').hidden = !failed;
     $('#unreadable-folder bdi').textContent = failed ? folder.name : '';
@@ -470,7 +476,7 @@
       if (isSwitching || !activeDoc()) return;
       activeDoc().content = editor.cm.getValue();
       activeDoc().updatedAt = Date.now();
-      scheduleSave();
+      if (!shared) scheduleSave();
       clearTimeout(renderTimer);
       renderTimer = setTimeout(renderMarkdown, 150);
     });
@@ -498,6 +504,8 @@
       }
     });
     bindContextToolbar(editor.cm);
+    new ResizeObserver(() => refreshEditors()).observe($('#workspace'));
+    if (shared) return;
     sourceEditor = CodeMirror.fromTextArea($('#html-output textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, readOnly: true, viewportMargin: 20 });
     sourceEditor.getInputField().setAttribute('aria-label', 'HTML 转换结果');
     htmlInput = CodeMirror.fromTextArea($('#html-input textarea'), { mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, tabSize: 2 });
@@ -510,7 +518,6 @@
       clearTimeout(convertTimer);
       convertTimer = setTimeout(convertHTML, 180);
     });
-    new ResizeObserver(() => refreshEditors()).observe($('#workspace'));
   }
   function continueList(cm) {
     if (cm.getOption('readOnly')) return CodeMirror.Pass;
@@ -642,7 +649,7 @@
     }
     preview.dataset.documentId = documentId;
     fragment.querySelectorAll('img').forEach((img) => {
-      if (preview.id === 'markdown-preview') {
+      if (preview.id === 'markdown-preview' && !shared) {
         img.inert = previewFullscreen;
         img.tabIndex = 0;
         const isDrawio = img.dataset.type === 'drawio';
@@ -983,7 +990,8 @@
       button.style.setProperty('--depth', String(depth - 1));
       if (depth === 1) button.classList.add('outline-h1');
       button.addEventListener('click', () => {
-        setOutput('preview');
+        if (shared) reader.preview(true);
+        else setOutput('preview');
         const preview = $('#markdown-preview');
         const cm = editor.cm;
         if ($('#markdown-pane').offsetWidth && Number.isInteger(line) && line >= 0 && line < cm.lineCount()) {
@@ -1026,11 +1034,13 @@
         if (anchorMap.has(decoded)) link.setAttribute('href', '#' + anchorMap.get(decoded));
         else if (Array.from(fragment.querySelectorAll('[id]')).some((el) => el.id === 'user-content-' + decoded)) link.setAttribute('href', '#user-content-' + decoded);
       });
-      htmlResult = htmlFromFragment(fragment);
-      sourceEditor.setValue(htmlResult);
+      if (!shared) {
+        htmlResult = htmlFromFragment(fragment);
+        sourceEditor.setValue(htmlResult);
+      }
       const preview = $('#markdown-preview');
       displayPreview(preview, fragment, state.activeId || '');
-      if (!markdown.trim()) preview.innerHTML = '<div class="preview-empty"><h2>从第一句话开始</h2><p>在编辑区输入 Markdown，预览会出现在这里。</p></div>';
+      if (!markdown.trim() && !shared) preview.innerHTML = '<div class="preview-empty"><h2>从第一句话开始</h2><p>在编辑区输入 Markdown，预览会出现在这里。</p></div>';
       const chars = Array.from(markdown).length;
       $('#character-count').textContent = chars.toLocaleString('zh-CN') + ' 字符';
       $('#line-count').textContent = editor.cm.lineCount() + ' 行';
@@ -1085,7 +1095,7 @@
   function setPreviewFullscreen(enabled) {
     if (previewFullscreen === enabled) return;
     previewFullscreen = enabled;
-    const area = $('.editor-body');
+    const area = shared ? document.body : $('.editor-body');
     const button = $('#preview-fullscreen');
     if (enabled) {
       MoyeImages.close();
@@ -1093,7 +1103,7 @@
     }
     setOutlineCollapsed(enabled ? false : outlineWasCollapsed);
     document.body.classList.toggle('preview-fullscreen', enabled);
-    for (const img of $$('#markdown-preview img')) img.inert = enabled;
+    if (!shared) for (const img of $$('#markdown-preview img')) img.inert = enabled;
     button.title = enabled ? '退出全屏（Esc）' : '全屏预览';
     button.setAttribute('aria-label', enabled ? '退出全屏' : '全屏预览');
     button.setAttribute('aria-pressed', String(enabled));
@@ -1317,7 +1327,7 @@
       const prefix = before && !/\n[ \t]*\n$/.test(before) ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
       const suffix = after && !/^\n[ \t]*\n/.test(after) ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
       cm.replaceSelection(prefix + markdown.replace(/^\n+|\n+$/g, '') + suffix, 'end', 'paste');
-      if (currentView === 'editor') setOutput('preview');
+      if (currentView === 'editor' && !shared) setOutput('preview');
       clearTimeout(renderTimer);
       renderMarkdown();
       toast(converted ? '已将表格转换为 Markdown，排版见实时预览' : '已粘贴 Markdown 表格，排版见实时预览');
@@ -1372,6 +1382,7 @@
     toast('已发起下载：' + name);
   }
   function saveMarkdown() {
+    if (shared) return reader.submit();
     if (!activeDoc()) { toast('请先新建或打开一份文档。'); return; }
     if (document.activeElement === $('#document-title')) renameDocument();
     persist();
@@ -1469,7 +1480,7 @@
       <p>在支持远程 MCP 和 OAuth 的 Agent 中，选择 Streamable HTTP，并添加墨页连接地址 <code>${escapeHTML(mcpUrl)}</code>。在墨页登录界面确认授权。看到「授权成功」后，点击「返回客户端」完成连接。</p>
       ${offlineNote}
       <p>MCP 可操作云盘和已授权的服务器本地目录。浏览器选取的电脑本地目录仅当前设备可用。已登录用户可在头像菜单的「MCP 授权」中撤销连接。</p>`;
-    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，新增目录时可选择线上云盘或本地存储。修改目录名称时可查看它的存储位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p>' + mcpGuide + '<h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
+    showDialog('你好，这里是墨页。', '<div class="dialog-body"><p>一个可直接在浏览器打开的本地 Markdown 编辑器。所有资源已随项目提供，编辑与转换无需联网。</p><h3>开始书写</h3><ul><li>左侧显示 Markdown 源码，右侧「实时预览」显示表格与排版。支持直接粘贴网页、聊天界面或 Excel 中的表格。点击文档标题可以重命名。</li><li>点击「导入本地文件」，或把文件拖入页面。支持 UTF-8 编码的 .md、.markdown、.txt、.html 和 .htm 文件，单个文件最多 8 MB。</li><li>HTML 转 Markdown 支持常用文本格式、任务清单和表格，合并单元格会展开为普通行列并重复内容；无法保留网页 CSS、布局和脚本交互，嵌套或过大的表格会提示保留为 HTML。</li></ul><h3>我的文档与目录</h3><p>首次只有「默认目录」，旧草稿会自动归入其中。点击「我的文档」右侧文件夹加号新增目录；目录行提供重命名和删除操作。含文档的目录不能删除，请先移动或删除其中的文档。</p><p>点击当前文档顶部「移至其它目录」，选择目标并确认。新建、导入和转换后的文档进入当前选中目录。目录分类随当前文档库保存；手机端可点击顶部文件夹图标打开目录列表。</p><h3>保存与导出</h3><p>登录后，新增目录时可选择线上云盘或本地存储。修改目录名称时可查看它的存储位置。线上云盘按账号分配，本地目录需要浏览器授权。游客草稿保存在当前浏览器，清理浏览器数据会清除草稿。「下载md文件」可随时下载副本。</p><p>「导出 HTML」会生成含样式的完整网页，可单独打开。「复制 HTML」复制正文源码。导出的 Markdown 是纯文本，不包含页面样式。</p><h3>文档分享</h3><p>登录后，点击「导出 HTML」右侧的「分享」。默认只查看、7 天有效。获得链接的人无需登录即可访问，允许编辑时可直接保存正文。再次点击「分享」可调整权限或停止分享。本地文档须先确认复制到云盘，分享修改不会回写本地文件。跨设备访问请使用在线站点。</p><h3>图片与隐私</h3><p>工具栏支持嵌入本地图片（PNG/JPEG/GIF/WebP），图片将作为数据写入文档。外部图片在预览中需点击后加载，届时会访问对应网站；导出的 HTML 会按图片地址加载。相对路径图片请重新导入。</p>' + mcpGuide + '<h3>快捷操作</h3><p><kbd>⌘ / Ctrl + S</kbd> 下载 Markdown　<kbd>⌘ / Ctrl + B</kbd> 加粗<br><kbd>⌘ / Ctrl + I</kbd> 斜体　<kbd>⌘ / Ctrl + K</kbd> 链接<br><kbd>⌘ / Ctrl + F</kbd> 查找　<kbd>Shift + ⌘ / Ctrl + F</kbd> 替换<br><kbd>Esc</kbd> 退出专注模式</p><h3>开源致谢</h3><p>编辑内核来自 <a href="https://github.com/pandao/editor.md" target="_blank" rel="noopener noreferrer">Editor.md</a>（MIT），并使用 CodeMirror、jQuery、Marked、Turndown、GFM 插件及 DOMPurify。第三方许可证位于 vendor 目录。</p></div>');
   }
   function showFolderForm(id = null) {
     const folder = state.folders.find((item) => item.id === id);
@@ -1715,21 +1726,110 @@
     $('#theme-button').setAttribute('aria-label', dark ? '切换浅色外观' : '切换深色外观');
     $('#theme-button').title = dark ? '切换浅色外观' : '切换深色外观';
   }
-  function bindEvents() {
+  function shareDocument() {
+    const doc = activeDoc();
+    if (!destination || !doc || unreadable(activeFolder())) return;
+    const folders = sortedFolders().filter(folder => storageKey(folder) === 'cloud');
+    MoyeSharing.owner({doc, cloud:storageKey(activeFolder()) === 'cloud', folders,
+      dialog:showDialog, toast, flush:flushDirectory,
+      async copy(folderId, title) {
+        if (!title || !folders.some(folder => folder.id === folderId)) throw new Error('请选择云盘目录并填写副本名称。');
+        if (folderDocuments(folderId).some(item => item.title.normalize().toLowerCase() === title.normalize().toLowerCase())) {
+          throw new Error('目标目录已有同名文档，请修改副本名称。');
+        }
+        await flushDirectory();
+        const copy = newRecord(title, doc.content, folderId);
+        state.documents.unshift(copy);
+        try { await flushDirectory(); }
+        catch (error) { state.documents = state.documents.filter(item => item !== copy); throw error; }
+        selectDocument(copy.id);
+        return copy;
+      }});
+  }
+
+  function bindEditing() {
     MoyeImages.bind(editor.cm, () => { clearTimeout(renderTimer); renderMarkdown(); });
     MoyeDrawio.bind();
     $('#markdown-preview').addEventListener('click', (event) => {
       const img = event.target.closest('img[data-type="drawio"]');
-      if (!img || event.ctrlKey || event.metaKey) return;
+      if ((shared && editor.cm.getOption('readOnly')) || !img || event.ctrlKey || event.metaKey) return;
       event.preventDefault();
       editDrawio(img);
     });
     $('#markdown-preview').addEventListener('keydown', (event) => {
       const img = event.target.closest('img[data-type="drawio"]');
-      if (!img || !['Enter', ' '].includes(event.key)) return;
+      if ((shared && editor.cm.getOption('readOnly')) || !img || !['Enter', ' '].includes(event.key)) return;
       event.preventDefault();
       editDrawio(img);
     });
+    $$('.format-toolbar [data-format]').forEach((button) => {
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+      button.addEventListener('click', () => format(button.dataset.format));
+    });
+    $('#alignment-mode').addEventListener('change', event => {
+      const direction = event.target.value;
+      event.target.value = '';
+      if (!activeDoc() || !alignmentNames[direction]) return;
+      const cm = editor.cm;
+      const start = cm.getCursor('from').line;
+      const to = cm.getCursor('to');
+      const end = to.ch === 0 && to.line > start ? to.line - 1 : to.line;
+      const body = cm.getRange({line:start,ch:0}, {line:end,ch:cm.getLine(end).length}) || '对齐文本';
+      const previous = start > 0 && colonBlock.exec(cm.getLine(start-1));
+      if (previous && previous[5] && /^\s*:::\s*$/.test(cm.getLine(end+1) || '')) {
+        cm.replaceRange('::: ' + direction, {line:start-1,ch:0}, {line:start-1,ch:previous[0].length});
+      } else {
+        cm.replaceRange('::: ' + direction + '\n' + body + '\n:::', {line:start,ch:0}, {line:end,ch:cm.getLine(end).length});
+        cm.setSelection({line:start+1,ch:0}, {line:end+1,ch:body.split('\n').pop().length});
+      }
+      cm.focus();
+    });
+    $('#heading-level').addEventListener('change', event => {
+      format('heading', Number(event.target.value));
+      event.target.value = '';
+    });
+    $('#outline-toggle').addEventListener('click', () => {
+      if (shared && matchMedia('(max-width:680px)').matches) return;
+      setOutlineCollapsed(!$('#outline-list').hidden);
+      refreshEditors();
+    });
+    $('#preview-fullscreen').addEventListener('click', () => setPreviewFullscreen(!previewFullscreen));
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement) setPreviewFullscreen(false);
+    });
+    $('#find-button').addEventListener('click', () => { editor.cm.focus(); editor.cm.execCommand('find'); });
+    const dialogSubmitting = () => Boolean($('#app-dialog form[inert]'));
+    $('#app-dialog').addEventListener('cancel', event => { if (dialogSubmitting()) event.preventDefault(); });
+    $('#close-dialog').addEventListener('click', () => { if (!dialogSubmitting()) $('#app-dialog').close(); });
+    $('#app-dialog').addEventListener('click', (event) => { if (!dialogSubmitting() && event.target === $('#app-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
+    $('#image-input').addEventListener('change', (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || file.size > 2 * 1024 * 1024) { toast('请选择 2 MB 以内的 PNG、JPEG、GIF 或 WebP 图片。', true); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const alt = file.name.replace(/[\[\]\\]/g, '\\$&');
+        editor.cm.replaceSelection('![' + alt + '](' + reader.result + ')\n');
+        toast('本地图片已嵌入文档，请留意浏览器草稿空间');
+      };
+      reader.onerror = () => toast('读取图片失败，请重试。', true);
+      reader.readAsDataURL(file);
+    });
+    $('#markdown-preview').addEventListener('click', (event) => {
+      if (event.defaultPrevented) return;
+      const link = event.target.closest('a');
+      if (link && (link.getAttribute('href') || '').startsWith('#')) {
+        event.preventDefault();
+        const id = link.getAttribute('href').slice(1);
+        const target = Array.from($('#markdown-preview').querySelectorAll('[id]')).find((el) => el.id === id || el.id === 'user-content-' + id);
+        if (target) { revealSection(target); target.scrollIntoView({ block: 'start' }); }
+      }
+    });
+  }
+  function bindEvents() {
+    bindEditing();
+    if (shared) return;
+    $('#share-document').addEventListener('click', shareDocument);
     $$('.nav-item').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
     $('.sidebar .brand').addEventListener('click', (event) => { event.preventDefault(); setView('editor'); });
     ['#new-document', '#sidebar-new', '#empty-new-document'].forEach((selector) => $(selector).addEventListener('click', () => createDocument()));
@@ -1830,32 +1930,6 @@
       else persist();
     });
     $('#export-html').addEventListener('click', exportHTML);
-    $$('.format-toolbar [data-format]').forEach((button) => {
-      button.addEventListener('mousedown', (event) => event.preventDefault());
-      button.addEventListener('click', () => format(button.dataset.format));
-    });
-    $('#alignment-mode').addEventListener('change', event => {
-      const direction = event.target.value;
-      event.target.value = '';
-      if (!activeDoc() || !alignmentNames[direction]) return;
-      const cm = editor.cm;
-      const start = cm.getCursor('from').line;
-      const to = cm.getCursor('to');
-      const end = to.ch === 0 && to.line > start ? to.line - 1 : to.line;
-      const body = cm.getRange({line:start,ch:0}, {line:end,ch:cm.getLine(end).length}) || '对齐文本';
-      const previous = start > 0 && colonBlock.exec(cm.getLine(start-1));
-      if (previous && previous[5] && /^\s*:::\s*$/.test(cm.getLine(end+1) || '')) {
-        cm.replaceRange('::: ' + direction, {line:start-1,ch:0}, {line:start-1,ch:previous[0].length});
-      } else {
-        cm.replaceRange('::: ' + direction + '\n' + body + '\n:::', {line:start,ch:0}, {line:end,ch:cm.getLine(end).length});
-        cm.setSelection({line:start+1,ch:0}, {line:end+1,ch:body.split('\n').pop().length});
-      }
-      cm.focus();
-    });
-    $('#heading-level').addEventListener('change', event => {
-      format('heading', Number(event.target.value));
-      event.target.value = '';
-    });
     for (const panel of Object.keys(panelLabels)) {
       $('#' + panel + '-toggle').addEventListener('click', () => {
         const collapse = !document.body.classList.contains(panel + '-collapsed');
@@ -1867,14 +1941,6 @@
         refreshEditors();
       });
     }
-    $('#outline-toggle').addEventListener('click', () => {
-      setOutlineCollapsed(!$('#outline-list').hidden);
-      refreshEditors();
-    });
-    $('#preview-fullscreen').addEventListener('click', () => setPreviewFullscreen(!previewFullscreen));
-    document.addEventListener('fullscreenchange', () => {
-      if (!document.fullscreenElement) setPreviewFullscreen(false);
-    });
     $('#preview-tab').addEventListener('click', () => setOutput('preview'));
     $('#source-tab').addEventListener('click', () => setOutput('source'));
     $('.preview-tabs').addEventListener('keydown', (event) => {
@@ -1886,14 +1952,9 @@
     $('#copy-output').addEventListener('click', () => { renderMarkdown(); copyText(htmlResult); });
     $('#sync-button').addEventListener('click', () => { syncScroll = !syncScroll; $('#sync-button').setAttribute('aria-pressed', String(syncScroll)); toast(syncScroll ? '已开启编辑区到预览区的同步滚动' : '已关闭同步滚动'); });
     $('#focus-button').addEventListener('click', () => { const enabled = document.body.classList.toggle('focus-mode'); $('#focus-button').setAttribute('aria-pressed', String(enabled)); refreshEditors(); });
-    $('#find-button').addEventListener('click', () => { editor.cm.focus(); editor.cm.execCommand('find'); });
     $('#help-button').addEventListener('click', showHelp);
     $('#extract-knowledge').onclick = () => collectDocument(activeDoc(), editor.cm.getSelection());
     $('#theme-button').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persist(); });
-    const folderSubmitting = () => Boolean($('#app-dialog #folder-form[inert]'));
-    $('#app-dialog').addEventListener('cancel', event => { if (folderSubmitting()) event.preventDefault(); });
-    $('#close-dialog').addEventListener('click', () => { if (!folderSubmitting()) $('#app-dialog').close(); });
-    $('#app-dialog').addEventListener('click', (event) => { if (!folderSubmitting() && event.target === $('#app-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
     $('#html-example').addEventListener('click', () => { importedHTMLName = ''; htmlInput.setValue(exampleHTML); convertHTML(); conversionDirty = false; });
     $('#clear-html').addEventListener('click', () => {
       if (!htmlInput.getValue()) return;
@@ -1906,19 +1967,6 @@
     $('#copy-markdown').addEventListener('click', () => copyText(convertHTML()));
     $('#download-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim()) { download(result, filename(importedHTMLName || '转换后的文档', '.md'), 'text/markdown'); conversionDirty = false; } });
     $('#use-converted').addEventListener('click', () => { const result = convertHTML(); if (result.trim() && createDocument(result, importedHTMLName || 'HTML 转换文档')) { conversionDirty = false; toast('已作为新文档打开'); } });
-    $('#image-input').addEventListener('change', (event) => {
-      const file = event.target.files[0];
-      if (!file) return;
-      if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type) || file.size > 2 * 1024 * 1024) { toast('请选择 2 MB 以内的 PNG、JPEG、GIF 或 WebP 图片。', true); return; }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const alt = file.name.replace(/[\[\]\\]/g, '\\$&');
-        editor.cm.replaceSelection('![' + alt + '](' + reader.result + ')\n');
-        toast('本地图片已嵌入文档，请留意浏览器草稿空间');
-      };
-      reader.onerror = () => toast('读取图片失败，请重试。', true);
-      reader.readAsDataURL(file);
-    });
     document.addEventListener('keydown', (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && !event.defaultPrevented && !$('#app-dialog').open) {
         event.preventDefault();
@@ -1936,16 +1984,6 @@
     document.addEventListener('drop', (event) => {
       dragDepth = 0; document.body.classList.remove('drag-active');
       if (event.dataTransfer.files.length) { event.preventDefault(); importFile(event.dataTransfer.files[0]); if (event.dataTransfer.files.length > 1) toast('每次导入一个文件，已读取第一个文件。'); }
-    });
-    $('#markdown-preview').addEventListener('click', (event) => {
-      if (event.defaultPrevented) return;
-      const link = event.target.closest('a');
-      if (link && (link.getAttribute('href') || '').startsWith('#')) {
-        event.preventDefault();
-        const id = link.getAttribute('href').slice(1);
-        const target = Array.from($('#markdown-preview').querySelectorAll('[id]')).find((el) => el.id === id || el.id === 'user-content-' + id);
-        if (target) { revealSection(target); target.scrollIntoView({ block: 'start' }); }
-      }
     });
     window.addEventListener('beforeunload', (event) => {
       if (dirty && !persist()) { event.preventDefault(); event.returnValue = ''; }
@@ -1997,6 +2035,29 @@
     persist();
     refreshEditors();
   }
+  if (shared) {
+    const doc = newRecord('', '');
+    state = {activeId:doc.id, documents:[doc]};
+    $('#shared-header').append($('#preview-fullscreen'));
+    makeEditor();
+    bindEvents();
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && previewFullscreen) setPreviewFullscreen(false);
+    });
+    reader = MoyeSharing.reader({cm:editor.cm, toast, refresh:refreshEditors, outline:setOutlineCollapsed,
+      download:title => download(editor.cm.getValue(), filename(title, '.md'), 'text/markdown'),
+      replace(content) {
+        clearTimeout(renderTimer);
+        MoyeImages.close();
+        isSwitching = true;
+        doc.content = content;
+        editor.cm.setValue(content);
+        editor.cm.clearHistory();
+        isSwitching = false;
+        renderMarkdown();
+      }});
+    return;
+  }
   MoyeKnowledge.setup({navigate:setView, dialog:showDialog, toast,
     documents:() => state.documents.filter(doc => !unreadable(state.folders.find(f => f.id === doc.folderId)))
       .map(doc => ({id:doc.id,title:doc.title,folder:state.folders.find(f => f.id === doc.folderId)?.name})),
@@ -2004,6 +2065,13 @@
     markdown:text => markdownFragment(marked.parse(text, {gfm:true,breaks:true}))});
   MoyeAccount.start({
     open: openWorkspace, toast,
+    hasDraft: () => dirty && !!activeDoc(),
+    downloadCopy: () => {
+      if (activeDoc()) download(editor.cm.getValue(), filename(activeDoc().title, '.md'), 'text/markdown');
+    },
+    retrySave: () => {
+      if (dirty && destination && !writing) persist();
+    },
     flush: async () => {
       if (destination) await flushDirectory();
       else if (dirty && !persist()) throw new Error('浏览器草稿保存失败。');

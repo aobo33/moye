@@ -184,6 +184,11 @@ def create_app(core, base, port):
         return Response(data.getvalue(), media_type='application/zip',
                         headers={'Content-Disposition': 'attachment; filename="moye-knowledge.zip"'})
 
+    def share_page(request):
+        shell = (core.ROOT / 'index.html').read_text('utf-8')
+        shell = shell.replace('<body class="at-login">', '<body class="share-page share-loading">')
+        return Response(shell, media_type='text/html', headers={'X-Robots-Tag': 'noindex, nofollow'})
+
     def static_file(request):
         relative = request.path_params.get('relative') or 'index.html'
         allowed = relative in PUBLIC_FILES or relative.startswith(('vendor/', 'assets/'))
@@ -332,6 +337,7 @@ def create_app(core, base, port):
     application = Starlette(lifespan=lifespan, routes=[
         Route('/', redirect_to_home),
         Route('/moye', redirect_to_home),
+        Route('/moye/share', share_page),
         Route('/moye/mcp', mcp_endpoint, methods=['GET', 'POST', 'DELETE', 'OPTIONS']),
         public_route('/.well-known/oauth-authorization-server/moye', discovery, 'GET'),
         public_route('/.well-known/oauth-protected-resource/moye/mcp', resource_discovery, 'GET'),

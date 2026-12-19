@@ -35,6 +35,8 @@
   <script defer src="assets/welcome.js"></script>
   <link rel="stylesheet" href="assets/knowledge.css">
   <script defer src="assets/knowledge.js"></script>
+  <link rel="stylesheet" href="assets/sharing.css">
+  <script defer src="assets/sharing.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body class="at-login">
@@ -89,6 +91,22 @@
       <div class="breadcrumb"><button id="mobile-library-button" class="icon-button" title="打开我的文档" aria-label="打开我的文档" aria-expanded="false" aria-controls="document-library"><span data-icon="folder"></span></button><button id="sidebar-toggle" class="icon-button" aria-expanded="true" aria-controls="main-sidebar" aria-label="收起左侧导航" title="收起左侧导航"><span data-icon="panel"></span></button><span class="workspace-label">工作空间</span><span class="crumb-divider">/</span><strong id="view-title">文档编辑</strong></div>
       <div class="header-actions"><button class="button button-plain" id="open-file"><span data-icon="upload"></span>导入本地文件</button><button class="button button-primary" id="new-document"><span data-icon="plus"></span>新建文档</button><div class="user-controls"><button id="user-button" aria-expanded="false" aria-controls="user-menu"><img id="user-avatar" alt="" hidden><span id="guest-avatar" aria-hidden="true">客</span><span id="user-name">游客</span><span class="menu-caret" data-icon="chevron" aria-hidden="true"></span></button><div id="user-menu" hidden><button id="user-info">用户信息</button><button id="user-password">修改密码</button><button id="user-mcp" hidden>MCP 授权</button><button id="menu-admin" hidden>后台管理</button><button id="menu-help">使用指南</button><button id="user-exit">返回登录</button></div></div></div>
     </header>
+    <div id="share-loading" role="status"><span class="brand-mark">m<span>•</span></span>
+      <h1 id="share-loading-text">正在打开分享文档…</h1><p id="share-loading-tip"></p>
+      <button id="share-retry" class="button button-primary" hidden>重新加载</button></div>
+    <header id="shared-header">
+      <div class="shared-brand"><span class="brand-mark">m<span>•</span></span>墨页</div>
+      <strong id="shared-title"></strong>
+      <span id="shared-status" role="status"></span>
+      <button class="button button-plain" id="shared-directory" aria-expanded="false" aria-controls="document-outline"><span data-icon="list"></span>目录</button>
+      <button class="button button-primary" id="shared-edit" hidden><span data-icon="edit"></span>编辑</button>
+      <button class="button button-plain" id="shared-cancel" hidden>取消</button>
+      <button class="button button-primary" id="shared-save" hidden>保存</button>
+    </header>
+    <div id="shared-notice" role="alert" hidden><span id="shared-message"></span>
+      <button id="shared-download" hidden>下载修改副本</button><button id="shared-reload" hidden>获取最新版</button></div>
+    <div id="share-switch"><button id="share-switch-edit">Markdown 编辑</button><button id="share-switch-preview">实时预览</button></div>
+    <button id="share-scrim" aria-label="关闭目录"></button>
     <main id="workspace" tabindex="-1">
       <section id="editor-view" class="view active" aria-label="Markdown 文档编辑">
         <div class="empty-folder-view">
@@ -102,7 +120,8 @@
         </div>
         <div class="document-top">
           <div class="document-title-wrap"><span class="file-badge" data-icon="file"></span><div><label class="sr-only" for="document-title">文档名称</label><input id="document-title" value="欢迎使用墨页" maxlength="100" spellcheck="false"><div class="document-meta"><span id="save-status" role="status">正在加载…</span><button id="retry-save" class="text-button" hidden>重试保存</button><span>·</span><span id="document-folder">默认目录</span></div></div></div>
-          <div class="document-actions"><button class="button button-plain" id="extract-knowledge" data-knowledge-account hidden>加入知识库</button><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>下载md文件</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button></div>
+          <div class="document-actions"><button class="button button-plain" id="extract-knowledge" data-knowledge-account hidden>加入知识库</button><button class="button button-plain" id="move-document" aria-label="移至其它目录" title="移至其它目录"><span data-icon="folder-move"></span><span class="move-document-label">移至其它目录</span></button><button class="button button-plain" id="save-markdown"><span data-icon="download"></span>下载md文件</button><button class="button button-outline" id="export-html"><span data-icon="export"></span>导出 HTML</button>
+            <button class="button button-primary" id="share-document" aria-label="分享" title="分享文档" hidden><span data-icon="share"></span>分享</button></div>
         </div>
         <div class="editor-card">
           <div class="format-toolbar" role="toolbar" aria-label="Markdown 格式工具">

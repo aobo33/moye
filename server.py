@@ -26,11 +26,19 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from pathlib import Path
 
+import moye_sharing
+
 ROOT = Path(__file__).resolve().parent
 FIELDS = 'id,account,name,email,phone,avatar,admin'
 UNKNOWN_USER_HASH = (secrets.token_hex(16), secrets.token_hex(32))
 MAX_BODY = 32 * 1024 * 1024
 LOCK = threading.RLock()
+SESSION_IDLE = 30 * 86400
+SESSION_LIMIT = 90 * 86400
+SESSION_RENEW = 3600
+ADMIN_VERIFICATION = 12 * 3600
+LEGACY_LIFETIME = 12 * 3600
+ACCOUNT_CHANGED = '登录账号已变更，请重新打开编辑器。'
 
 
 class Problem(Exception):
@@ -90,6 +98,15 @@ def initialize():
                 root TEXT NOT NULL, name TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS server_folders_user ON server_folders(uid);
         """)
+        # Old cookies still expire at their original deadline until the first
+        # foreground renewal. Never extend an expired session during migration.
+        columns = {row[1] for row in db.execute('PRAGMA table_info(sessions)')}
+        for name in ('created_at', 'last_active', 'verified_at'):
+            if name not in columns:
+                db.execute(f'ALTER TABLE sessions ADD COLUMN {name} INTEGER')
+        db.execute("""UPDATE sessions SET created_at=expires-:age, last_active=expires-:age,
+                      verified_at=expires-:age WHERE created_at IS NULL""", {'age': LEGACY_LIFETIME})
+        db.executescript(moye_sharing.SCHEMA)
         db.executescript(SCHEMA)
         initialize_search(db)
         if not db.execute('SELECT 1 FROM users WHERE admin=1').fetchone():
@@ -132,8 +149,11 @@ def authenticate(db, account, password):
 
 
 def session_user(db, token):
-    return db.execute('SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?',
-                      (token, int(time.time()))).fetchone()
+    now = int(time.time())
+    return db.execute("""SELECT u.*, s.created_at, s.last_active, s.verified_at, s.expires
+                         FROM users u JOIN sessions s ON s.uid=u.id
+                         WHERE s.token=? AND s.expires>? AND s.created_at>? AND s.last_active>?""",
+                      (token, now, now - SESSION_LIMIT, now - SESSION_IDLE)).fetchone()
 
 
 def public_user(user):
@@ -316,7 +336,7 @@ def cloud_get(account):
     return workspace_get(DATA / 'doc' / account, DATA / 'versions')
 
 
-def workspace_get(current, versions):
+def workspace_get(current, versions, *, only_document=None):
     if not current.exists():
         return {'revision': None, 'workspace': None}
     generation = current.resolve()
@@ -324,6 +344,8 @@ def workspace_get(current, versions):
     index = generation / '.workspace.json'
     require(not index.is_symlink(), 500, '存储索引的位置无效。')
     state = json.loads(index.read_text('utf-8'))
+    if only_document is not None:
+        state = {'documents': [d for d in state['documents'] if d['id'] == only_document]}
     for doc in state['documents']:
         filename = doc.pop('file')
         file = generation / filename
@@ -410,6 +432,7 @@ class WebAPI:
         self.command = request.method
         self.headers = request.headers
         self.client_ip = request.client.host if request.client else 'unknown'
+        self.base_url = base_url
         self.secure = base_url.startswith('https://')
         self.cookie = None
         self.storage = storage
@@ -423,6 +446,8 @@ class WebAPI:
     def api(self, db, route, b):
         method = self.command
         now = int(time.time())
+        if route == 'shared-document':
+            return moye_sharing.access(self.storage, db, method, self.headers, b)
         cookies = SimpleCookie()
         cookies.load(self.headers.get('Cookie', ''))
         raw = cookies['moye_session'].value if 'moye_session' in cookies else ''
@@ -433,15 +458,40 @@ class WebAPI:
         if (method, route) == ('POST', 'register'):
             limit_requests(db, 'register:' + self.client_ip, 20, 300)
             return create_user(db, b, registration=True)
-        if (method, route) == ('POST', 'login'):
+        expected = self.headers.get('X-Moye-User')
+        if method == 'POST' and route in ('login', 'session/reauth'):
+            reauth = route == 'session/reauth'
+            if reauth:
+                require(expected and (not session or session['id'] == expected), 403, ACCOUNT_CHANGED)
             user = authenticate(db, b.get('account'), b.get('password'))
+            # A deleted account can be recreated with the same name but a new ID.
+            require(not reauth or user['id'] == expected, 403, '原账号已变更，无法恢复登录。请下载未保存的副本。')
             db.execute('DELETE FROM sessions WHERE expires<=? OR token=?', (now, token))
             raw = secrets.token_urlsafe(32)
-            db.execute('INSERT INTO sessions VALUES(?,?,?)', (hashlib.sha256(raw.encode()).hexdigest(), user['id'], now+43200))
-            self.set_cookie(raw, 43200)
+            db.execute("""INSERT INTO sessions(token,uid,expires,created_at,last_active,verified_at)
+                          VALUES(?,?,?,?,?,?)""", (token_key(raw), user['id'], now + SESSION_IDLE, now, now, now))
+            self.set_cookie(raw, SESSION_IDLE)
             return {'user': public_user(user)}
         require(session, 401, '登录已失效，请重新登录。')
-        require(self.headers.get('X-Moye-User') == session['id'], 403, '登录账号已变更，请重新打开编辑器。')
+        require(expected == session['id'], 403, ACCOUNT_CHANGED)
+        if (method, route) == ('POST', 'session/renew'):
+            deadline = session['created_at'] + SESSION_LIMIT
+            active = session['last_active']
+            legacy = session['expires'] == session['created_at'] + LEGACY_LIFETIME
+            if legacy or now - active >= SESSION_RENEW:
+                active = now
+                expires = min(now + SESSION_IDLE, deadline)
+                db.execute('UPDATE sessions SET last_active=?, expires=? WHERE token=?', (now, expires, token))
+                self.set_cookie(raw, expires - now)
+            return {'renewAfter': min(active + SESSION_RENEW, deadline) - now,
+                    'verified': session['verified_at'] > now - ADMIN_VERIFICATION}
+        # A stale admin session must not be able to change its own credentials
+        # or recovery address to bypass the management password check.
+        if session['admin'] and method == 'PUT' and route in ('password', 'profile'):
+            require(session['verified_at'] > now - ADMIN_VERIFICATION, 428, '请重新验证管理员身份。')
+        if route == 'shares':
+            return moye_sharing.manage(self.storage, db, session, self.base_url, method,
+                                       self.query.get('document'), b)
         if route.startswith('knowledge/'):
             return self.knowledge.api(db, session, route.removeprefix('knowledge/'), method, b, self.query)
         if (method, route) == ('POST', 'logout'):
@@ -488,9 +538,12 @@ class WebAPI:
             if method == 'GET':
                 return cloud_get(session['account'])
             if method == 'PUT':
-                return cloud_put(session, b)
+                result = cloud_put(session, b)
+                moye_sharing.remove_missing(db, session['id'], b['workspace'])
+                return result
         require(route == 'users' or re.fullmatch(r'users/[0-9a-f]{32}', route), 404, '接口不存在。')
         require(session['admin'], 403, '仅系统管理员可以使用后台管理。')
+        require(session['verified_at'] > now - ADMIN_VERIFICATION, 428, '请重新验证管理员身份。')
         if route == 'users' and method == 'GET':
             return {'users': [dict(u) for u in db.execute(f'SELECT {FIELDS} FROM users ORDER BY admin DESC, account')]}
         if route == 'users' and method == 'POST':
@@ -501,6 +554,7 @@ class WebAPI:
             require(not target['admin'], 400, '系统管理员账号需保留。')
             db.execute('DELETE FROM sessions WHERE uid=?', (target['id'],))
             revoke_authorizations(db, target['id'])
+            db.execute('DELETE FROM document_shares WHERE uid=?', (target['id'],))
             db.execute('DELETE FROM users WHERE id=?', (target['id'],))
             # Keep the data generation under the old immutable user ID for recovery.
             (DATA / 'doc' / target['account']).unlink(missing_ok=True)

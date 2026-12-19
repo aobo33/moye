@@ -143,6 +143,7 @@ const MoyeImages = (() => {
     toolbar = document.getElementById('image-layout-tools');
     handle = document.getElementById('image-resize');
     function editImage(img) {
+      if (cm.getOption('readOnly')) return;
       const index = imageNodes.indexOf(img);
       if (index < 0 || cm.getValue() !== renderedSource) { close(); return; }
       const end = sourceEnd(img, index, renderedSource);

@@ -56,3 +56,16 @@ body:not(.at-login) #login-page{display:none}
   .guide-panes{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr))}
   .guide-pane + .guide-pane{border-left:0;border-top:1px solid var(--line)}
 }
+
+#verify-session{width:min(388px,calc(100% - 28px));padding:28px;text-align:center}
+#verify-session .brand-mark{margin:auto}
+#verify-title{font-size:20px;margin:14px 0 6px}
+#verify-note{color:var(--muted);margin:0 0 20px;font-size:13px}
+#verify-session .account-form{text-align:left}
+#verify-session input{height:42px;font-size:15px}
+#verify-account{color:var(--muted)}
+#verify-session .text-button{color:var(--green)}
+#verify-session .account-error{min-height:22px;margin:6px 0}
+#verify-session .button{width:100%;font-size:14px}
+#verify-session .button-plain{margin-top:6px;color:var(--muted)}
+#verify-session .button[hidden]{display:none}

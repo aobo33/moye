@@ -13,16 +13,190 @@
       if (value) sessionStorage.setItem(guestKey,'1'); else sessionStorage.removeItem(guestKey);
     } catch (_) { /* Offline guest editing can run without session storage. */ }
   }
-  async function api(route, method = 'GET', body) {
+  const offlineMessage = '网络连接异常，恢复后自动重试';
+  const changedMessage = '登录账号已变更，请重新打开编辑器。';
+  const inWorkspace = () => user && !document.body.classList.contains('at-login') && !leaving;
+  let verification, checking, reconnectTimer, leaving = false, disconnected = false, nextRenewal = 0;
+
+  function networkError() {
+    if (!inWorkspace()) return Object.assign(new Error('无法连接墨页服务，请检查网络后重试。'), {network:true});
+    if (!disconnected) editor.toast(offlineMessage, true);
+    disconnected = true;
+    if (!reconnectTimer && navigator.onLine && !document.hidden) {
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; checkSession(false); }, 15000);
+    }
+    return Object.assign(new Error(offlineMessage), {network:true});
+  }
+
+  async function request(route, method = 'GET', body, uid = user?.id || '') {
     if (location.protocol === 'file:') throw new Error('账号登录需要墨页服务。请运行项目中的「启动墨页.command」，或使用已配置服务的网站地址。');
+    const payload = method === 'GET' ? undefined : JSON.stringify(body || {});
     let response;
     try {
-      response = await fetch(new URL('api/' + route, location.href), {method, credentials:'same-origin', cache:'no-store', headers:{'Content-Type':'application/json','X-Moye-Request':'1','X-Moye-User':user?.id || ''}, body: method === 'GET' ? undefined : JSON.stringify(body || {})});
-    } catch (_) { throw new Error('无法连接墨页服务，请检查网络后重试。'); }
+      response = await fetch(new URL('api/' + route, location.href), {
+        method, credentials:'same-origin', cache:'no-store', body:payload,
+        headers:{'Content-Type':'application/json','X-Moye-Request':'1','X-Moye-User':uid}
+      });
+    } catch (_) { throw networkError(); }
+    if ([502,503,504].includes(response.status)) throw networkError();
     if (!response.headers.get('Content-Type')?.includes('application/json')) throw new Error('此地址尚未提供墨页账号服务。可以进入游客模式，或启动墨页服务后登录。');
-    const data = await response.json();
-    if (!response.ok) { const e = new Error(data.error || '请求失败，请重试。'); e.status = response.status; throw e; }
+    const data = await response.json().catch(() => { throw networkError(); });
+    if (!response.ok) throw Object.assign(new Error(data.error || '请求失败，请重试。'), {status:response.status});
+    if (route === 'session' && uid && inWorkspace()) {
+      if (!data.user) throw Object.assign(new Error('登录已失效，请重新登录。'), {status:401});
+      if (data.user.id !== uid) throw Object.assign(new Error(changedMessage), {status:403});
+    }
     return data;
+  }
+
+  function needsVerification(e) {
+    return e.status === 401 || e.status === 428 || (e.status === 403 && e.message === changedMessage);
+  }
+  async function api(route, method = 'GET', body) {
+    const uid = user?.id || '';
+    try { return await request(route, method, body, uid); }
+    catch (e) {
+      if (!inWorkspace() || !needsVerification(e) || route === 'logout' || uid !== user.id) throw e;
+      // Only replay a request rejected before dispatch. Keep its original
+      // account ID and workspace revision, including after a tab switch.
+      if (!await verifyIdentity(e) || uid !== user?.id) throw new DOMException('已取消验证。', 'AbortError');
+      return request(route, method, body, uid);
+    }
+  }
+
+  function verifyIdentity(reason) {
+    if (verification) {
+      if (reason.status !== 428) verification.expired(reason);
+      return verification.result;
+    }
+    const owner = user;
+    const modal = document.createElement('dialog');
+    modal.id = 'verify-session';
+    modal.className = 'account-panel';
+    modal.setAttribute('aria-labelledby', 'verify-title');
+    modal.setAttribute('aria-describedby', 'verify-note');
+    modal.innerHTML = '<div class="brand-mark" aria-hidden="true">m<span>•</span></div>' +
+      '<h2 id="verify-title">请重新验证身份</h2><p id="verify-note"></p>' +
+      '<form class="account-form"><label for="verify-account">用户账号</label>' +
+      '<input id="verify-account" class="dialog-input" readonly autocomplete="username">' +
+      '<div class="password-label"><label for="verify-password">登录密码</label>' +
+      '<button type="button" class="text-button" id="verify-show">显示密码</button></div>' +
+      '<input id="verify-password" class="dialog-input" type="password" placeholder="请输入登录密码" autocomplete="current-password" maxlength="128" required autofocus>' +
+      '<p class="account-error" role="alert"></p><button class="button button-primary" type="submit"></button>' +
+      '<button class="button button-plain" type="button" id="verify-cancel">取消</button>' +
+      '<button class="button button-plain" type="button" id="verify-download" hidden>下载当前文档副本</button></form>';
+    document.body.append(modal);
+    const password = $('#verify-password'), cancel = $('#verify-cancel'), submit = modal.querySelector('[type=submit]');
+    const message = modal.querySelector('.account-error');
+    $('#verify-account').value = owner.account;
+    $('#verify-show').onclick = event => {
+      password.type = password.type === 'password' ? 'text' : 'password';
+      event.currentTarget.textContent = password.type === 'password' ? '显示密码' : '隐藏密码';
+    };
+    $('#verify-download').onclick = editor.downloadCopy;
+    let resolve;
+    const current = verification = {
+      result:new Promise(done => { resolve = done; }),
+      admin:reason.status === 428,
+      expired(error) {
+        current.admin = false;
+        cancel.hidden = true;
+        $('#verify-note').textContent = '登录已过期，当前编辑内容已保留。';
+        submit.textContent = '重新登录并继续编辑';
+        $('#verify-download').hidden = !editor.hasDraft();
+        if (error.status === 403) {
+          $('#verify-note').textContent = '浏览器登录账号已变更。当前内容已保留，不会保存至其他账号。';
+          message.textContent = '请在其他标签页切回原账号，再返回此页。';
+        }
+      },
+      finish(ok) {
+        if (verification !== current) return;
+        verification = null;
+        password.value = '';
+        modal.close();
+        modal.remove();
+        resolve(ok);
+      }
+    };
+    if (current.admin) {
+      $('#verify-note').textContent = '距上次身份验证已满 12 小时，请输入密码以继续管理员操作。';
+      submit.textContent = '验证并继续';
+    } else current.expired(reason);
+    modal.oncancel = event => { event.preventDefault(); if (current.admin && !submit.disabled) current.finish(false); };
+    modal.onkeydown = event => event.stopPropagation();
+    cancel.onclick = () => current.finish(false);
+    modal.querySelector('form').onsubmit = async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      submit.disabled = cancel.disabled = true;
+      message.textContent = '';
+      try {
+        const pending = request('session/reauth','POST',{account:owner.account,password:password.value},owner.id);
+        password.value = '';
+        const result = await pending;
+        if (result.user.id !== owner.id) throw new Error(changedMessage);
+        nextRenewal = Date.now() + 3600000;
+        current.finish(true);
+        recovered();
+      } catch (e) {
+        if (e.status === 403 && verification === current) {
+          current.expired(e);
+          if (e.message !== changedMessage) message.textContent = e.message;
+        }
+        else message.textContent = e.network ? '网络连接异常，请恢复后重新输入密码。' : e.message;
+        password.focus();
+      } finally { submit.disabled = cancel.disabled = false; }
+    };
+    modal.showModal();
+    return current.result;
+  }
+
+  function recovered() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    if (disconnected) {
+      disconnected = false;
+      editor.retrySave();
+    }
+  }
+  async function checkSession(active) {
+    if (!inWorkspace() || document.hidden || checking) return;
+    checking = true;
+    const pending = verification;
+    try {
+      // Wake and connectivity probes alone must not prolong a session.
+      const data = active ? await request('session/renew','POST') : await request('session');
+      if (!inWorkspace()) return;
+      if (active) nextRenewal = Date.now() + data.renewAfter * 1000;
+      if (pending && (!pending.admin || data.verified)) pending.finish(true);
+      recovered();
+    } catch (e) {
+      if (!inWorkspace()) return;
+      if (needsVerification(e)) verifyIdentity(e);
+      else if (!e.network) editor.toast(e.message,true);
+    } finally { checking = false; }
+  }
+
+  function watchSession() {
+    const resume = () => checkSession(true);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('online', () => checkSession(false));
+    window.addEventListener('offline', () => { if (inWorkspace()) networkError(); });
+    const activity = () => {
+      if (!verification && !disconnected && Date.now() >= nextRenewal) resume();
+    };
+    for (const type of ['pointerdown','keydown','input','wheel','touchstart']) {
+      document.addEventListener(type, activity, {capture:true,passive:true});
+    }
+    // Some computers wake without firing a visibility or focus event.
+    let lastTick = Date.now();
+    setInterval(() => {
+      const now = Date.now();
+      if (now - lastTick > 90000) checkSession(false);
+      lastTick = now;
+    }, 60000);
   }
   async function cloud() {
     const result = await api('workspace');
@@ -237,6 +411,7 @@
     editor.open(library);
     document.body.classList.remove('at-login');
     renderIdentity();
+    checkSession(true);
   }
   async function exit() {
     if (!editor.canLeave()) return;
@@ -245,6 +420,7 @@
     if (user) {
       try { await api('logout','POST'); } catch (e) { if (e.status !== 401 && e.status !== 403) throw e; }
     }
+    leaving = true;
     guestFlag(false);
     editor.leaving();
     location.reload();
@@ -257,6 +433,7 @@
   }
   async function start(callbacks) {
     editor = callbacks;
+    watchSession();
     panel = document.createElement('dialog');
     panel.className = 'account-panel'; panel.setAttribute('aria-labelledby','account-heading'); document.body.append(panel);
     panel.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -274,13 +451,27 @@
     const actions = {'#menu-help':() => $('#help-button').click(),'#user-info':profile,'#user-password':password,'#user-mcp':mcpConnections,'#admin-entry':admin,'#menu-admin':admin,'#user-exit':exit};
     for (const [selector,fn] of Object.entries(actions)) $(selector).onclick = guarded(async () => { setMenu(false); await fn(); });
     if (guestFlag()) return guest();
-    if (location.protocol !== 'file:') {
+    if (location.protocol === 'file:') return;
+    // On launch, retry only the cookie lookup, never a submitted password.
+    async function restoreLogin(retrying = false) {
+      if (retrying && (busy || panel.open || !document.body.classList.contains('at-login') ||
+          $('#login-account').value || $('#login-password').value)) return;
       busy = true;
       $('#login-form button[type=submit]').disabled = $('#guest-login').disabled = true;
-      try { user = (await api('session')).user; if (user) await signedIn(); }
-      catch (e) { error(e); }
+      try {
+        user = (await api('session')).user;
+        if (user) await signedIn();
+        $('#login-error').textContent = '';
+      } catch (e) {
+        if (!e.network) return error(e);
+        $('#login-error').textContent = offlineMessage;
+        const retry = () => restoreLogin(true);
+        if (navigator.onLine) setTimeout(retry, 15000);
+        else window.addEventListener('online', retry, {once:true});
+      }
       finally { busy = false; $('#login-form button[type=submit]').disabled = $('#guest-login').disabled = false; }
     }
+    await restoreLogin();
   }
   window.MoyeAccount = {start, reopen:signedIn, api};
 })();

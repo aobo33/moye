@@ -104,6 +104,7 @@ test('tourist login and profile controls respect the guest boundary',async({page
   await expect(page.locator('#menu-storage')).toHaveCount(0);
   await page.locator('#user-button').click();
   await checkFolderLocation(page, '默认目录', '当前浏览器');
+  await expect(page.locator('#share-document')).toBeHidden();
   await expect(page.locator('#admin-entry')).toBeHidden();
   expect((await page.request.get(url+'api/workspace')).status()).toBe(401);
   expect((await page.request.get(url+'doc/default/')).status()).toBe(404);
@@ -781,4 +782,412 @@ test('draw.io adapter is embeddable from the local service without relaxing othe
   const font = await request.get(url+'vendor/drawio/editor/font/graph.iconfont.eot');
   expect(font.status()).toBe(200);
   expect(font.headers()['content-type']).toBe('application/vnd.ms-fontobject');
+});
+
+async function shareLink(page, permission = 'view') {
+  await page.locator('#share-document').click();
+  await expect(page.getByRole('radio',{name:'只查看'})).toBeChecked();
+  await expect(page.locator('#share-form select[name=days]')).toHaveValue('7');
+  if (permission === 'edit') {
+    await page.getByRole('radio',{name:'允许编辑'}).check();
+    await expect(page.locator('.share-warning')).toBeVisible();
+  }
+  await page.getByRole('button',{name:'生成并复制链接'}).click();
+  await expect(page.locator('#share-url')).toBeVisible();
+  return page.locator('#share-url').inputValue();
+}
+test('sharing: anonymous reading, permissions, mobile editing and immediate revocation', async ({page, browser, request}) => {
+  await createUser(request,'share_owner');
+  await login(page,'share_owner','test-password');
+  await page.locator('#new-document').click();
+  await value(page,'# 采购周报\n\n'+'正文\n\n'.repeat(60)+'## 采购进度\n\n'+'内容\n\n'.repeat(60));
+  const link = await shareLink(page);
+  expect(link.startsWith(url+'share#')).toBe(true);
+  const token = link.split('#')[1];
+  const headers = {'X-Moye-Share':token,'X-Moye-Request':'1'};
+  const api = url+'api/shared-document';
+  const doc = await (await request.get(api,{headers})).json();
+  expect(Object.keys(doc).sort()).toEqual(['content','expires','permission','title','version']);
+  expect((await request.put(api,{headers,data:{content:'禁止',version:doc.version}})).status()).toBe(403);
+  const visitor = await browser.newPage();
+  const errors = [], requests = [];
+  visitor.on('pageerror',e=>errors.push(e.message));
+  visitor.on('request',r=>requests.push(r.url()));
+  try {
+    await visitor.goto(link);
+    await expect(visitor.locator('#markdown-preview h1')).toHaveText('采购周报');
+    for (const id of ['login-page','main-sidebar','shared-edit','markdown-pane','share-document','source-tab']) {
+      await expect(visitor.locator('#'+id)).toBeHidden();
+    }
+    await expect(visitor.locator('#document-outline')).toBeVisible();
+    await visitor.locator('#preview-fullscreen').click();
+    await expect(visitor.locator('#preview-fullscreen')).toHaveAttribute('aria-pressed','true');
+    await visitor.locator('#preview-fullscreen').click();
+    await visitor.setViewportSize({width:375,height:750});
+    await visitor.locator('#shared-directory').click();
+    await visitor.locator('#outline-list').getByText('采购进度').click();
+    await expect(visitor.locator('#document-outline')).toBeHidden();
+    expect(await visitor.locator('#markdown-preview').evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+    await page.locator('#share-form select[name=permission]').selectOption('edit');
+    await page.getByRole('button',{name:'保存设置'}).click();
+    await expect(page.locator('.share-result')).toContainText('已保存');
+    await expect(page.locator('#share-url')).toHaveValue(link);
+    expect((await (await request.get(api,{headers})).json()).expires).toBe(doc.expires);
+    await visitor.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await visitor.locator('#shared-edit').click();
+    await value(visitor,'# 微信修改');
+    await visitor.locator('#share-switch-preview').click();
+    await expect(visitor.locator('#markdown-preview h1')).toHaveText('微信修改');
+    expect((await (await request.get(api,{headers})).json()).version).toBe(doc.version);
+    await visitor.locator('#shared-save').click();
+    await expect(visitor.locator('#shared-edit')).toBeVisible();
+    await expect(visitor.locator('#markdown-pane')).toBeHidden();
+    await page.reload();
+    await expect(page.locator('#markdown-preview h1')).toHaveText('微信修改');
+    await page.locator('#share-document').click();
+    await visitor.locator('#shared-edit').click();
+    await value(visitor,'# 保留草稿');
+    await page.locator('#share-form select[name=permission]').selectOption('view');
+    await page.locator('#share-form select[name=days]').selectOption('0');
+    await page.getByRole('button',{name:'保存设置'}).click();
+    await expect(page.locator('.share-expiry')).toContainText('长期有效');
+    await visitor.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(visitor.locator('#shared-save')).toBeDisabled();
+    await expect(visitor.locator('#shared-download')).toBeVisible();
+    visitor.once('dialog',d=>d.accept());
+    await visitor.locator('#shared-cancel').click();
+    await expect(visitor.locator('#markdown-preview h1')).toHaveText('微信修改');
+    page.once('dialog',d=>d.accept());
+    await page.locator('#share-stop').click();
+    await expect(page.locator('#app-dialog')).toBeHidden();
+    await visitor.reload();
+    await expect(visitor.locator('#share-loading-text')).toHaveText('分享链接已失效');
+    expect(await shareLink(page)).not.toBe(link);
+    expect((await request.get(api,{headers})).status()).toBe(404);
+    expect(requests.some(u=>u.includes('/api/workspace') || u.includes('/api/session') || u.includes(token))).toBe(false);
+    expect(errors).toEqual([]);
+  } finally { await visitor.close(); }
+});
+
+test('sharing: version conflicts, single-document scope, removal and expiry', async ({page,browser,request})=>{
+  await createUser(request,'share_conflict');
+  await login(page,'share_conflict','test-password');
+  const link = await shareLink(page,'edit');
+  const headers = {'X-Moye-Share':link.split('#')[1],'X-Moye-Request':'1'};
+  const api = url+'api/shared-document';
+  const doc = await (await request.get(api,{headers})).json();
+  const visitor = await browser.newPage();
+  try {
+    await visitor.goto(link);
+    await visitor.locator('#shared-edit').click();
+    await value(visitor,'# 草稿');
+    const data = {content:'# 他人修改', version:doc.version};
+    expect((await request.put(api,{headers,data:{...data,title:'越权'}})).status()).toBe(400);
+    expect((await request.put(api,{headers,data})).status()).toBe(200);
+    await visitor.keyboard.press('Control+s');
+    await expect(visitor.locator('#shared-message')).toContainText('新版本');
+    expect(await visitor.locator('#markdown-editor .CodeMirror').evaluate(el=>el.CodeMirror.getValue())).toBe('# 草稿');
+    visitor.once('dialog',d=>d.accept());
+    await visitor.locator('#shared-reload').click();
+    await expect(visitor.locator('#markdown-preview h1')).toHaveText('他人修改');
+    await visitor.locator('#shared-edit').click();
+    await value(visitor,'# 保存快捷键');
+    await visitor.keyboard.press('Meta+s');
+    await expect(visitor.locator('#shared-edit')).toBeVisible();
+    expect((await (await request.get(api,{headers})).json()).content).toBe('# 保存快捷键');
+    const {execFileSync} = require('node:child_process');
+    execFileSync(require('../scripts/start-moye.cjs').findPython(),['-c',
+      'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("UPDATE document_shares SET expires=1 WHERE token=?",(sys.argv[2],)); db.commit()',
+      path.join(root,'accounts.sqlite3'),headers['X-Moye-Share']]);
+    expect((await request.get(api,{headers})).status()).toBe(404);
+    await page.reload();
+    await expect(page.locator('#markdown-preview h1')).toHaveText('保存快捷键');
+    const renewed = await shareLink(page);
+    expect(renewed).not.toBe(link);
+    const owner = await (await page.request.get(url+'api/session')).json();
+    const auth = {'X-Moye-User':owner.user.id,'X-Moye-Request':'1'};
+    const snapshot = await (await page.request.get(url+'api/workspace',{headers:auth})).json();
+    const documents = snapshot.workspace.documents;
+    snapshot.workspace.documents=[];
+    const result = await page.request.put(url+'api/workspace',{headers:auth,data:snapshot});
+    snapshot.revision = (await result.json()).revision;
+    snapshot.workspace.documents=documents;
+    expect((await page.request.put(url+'api/workspace',{headers:auth,data:snapshot})).status()).toBe(200);
+    expect((await request.get(api,{headers:{'X-Moye-Share':renewed.split('#')[1]}})).status()).toBe(404);
+  } finally {await visitor.close();}
+});
+
+test('sharing: local copy requires confirmation, refuses duplicates and leaves the source independent', async ({page,request})=>{
+  await createUser(request,'share_local');
+  await page.addInitScript(()=>{window.showDirectoryPicker=async()=>(await navigator.storage.getDirectory()).getDirectoryHandle('local',{create:true});});
+  await login(page,'share_local','test-password');
+  await addLocalFolder(page,'本地手稿');
+  await page.locator('#new-document').click();
+  await value(page,'# 本地原文');
+  await page.locator('#share-document').click();
+  await page.locator('#share-copy-name').fill('欢迎来到墨页');
+  await page.getByText('复制并继续分享').click();
+  await expect(page.locator('.share-result')).toContainText('同名');
+  await page.locator('#share-copy-name').fill('共享副本');
+  await page.getByText('复制并继续分享').click();
+  await expect(page.locator('#document-title')).toHaveValue('共享副本');
+  await page.getByRole('radio',{name:'允许编辑'}).check();
+  await page.getByText('生成并复制链接').click();
+  const link = await page.locator('#share-url').inputValue();
+  const headers = {'X-Moye-Share':link.split('#')[1],'X-Moye-Request':'1'};
+  const api = url+'api/shared-document';
+  const {version} = await (await request.get(api,{headers})).json();
+  expect((await request.put(api,{headers,data:{version,content:'# 修改副本'}})).status()).toBe(200);
+  await page.reload();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('修改副本');
+  await page.getByRole('button',{name:'打开目录：本地手稿'}).click();
+  await expect(page.locator('#markdown-preview h1')).toHaveText('本地原文');
+});
+
+test('sharing: management requires ownership and account deletion invalidates anonymous links', async ({page, request}) => {
+  await createUser(request,'sharing_delete');
+  await login(page,'sharing_delete','test-password');
+  const link = await shareLink(page);
+  const {user} = await (await page.request.get(url+'api/session')).json();
+  const admin = (await (await request.get(url+'api/session')).json()).user;
+  const headers = {'X-Moye-Request':'1','X-Moye-User':admin.id};
+  const owner = {'X-Moye-Request':'1','X-Moye-User':user.id};
+  const {workspace} = await (await page.request.get(url+'api/workspace',{headers:owner})).json();
+  const api = url+'api/shares?document='+encodeURIComponent(workspace.documents[0].id);
+  const data = {permission:'edit',days:30};
+  expect((await page.request.post(api,{headers:owner,data})).status()).toBe(409);
+  expect(await (await request.get(api,{headers})).json()).toEqual({share:null});
+  expect((await request.post(api,{headers,data})).status()).toBe(404);
+  expect((await request.delete(url+'api/users/'+user.id,{headers,data:{}})).ok()).toBe(true);
+  const response = await request.get(url+'api/shared-document',{headers:{'X-Moye-Share':link.split('#')[1]}});
+  expect(response.status()).toBe(404);
+  expect(await response.json()).toEqual({error:'分享链接已失效'});
+});
+
+async function sessionClock(page, changes) {
+  const cookie = (await page.context().cookies(url)).find(c => c.name === 'moye_session');
+  const token = require('node:crypto').createHash('sha256').update(cookie.value).digest('hex');
+  const db = new (require('node:sqlite').DatabaseSync)(path.join(root,'accounts.sqlite3'),{timeout:3000});
+  try {
+    if (changes) expect(db.prepare('UPDATE sessions SET '+changes+' WHERE token=?').run(token).changes).toBe(1);
+    return db.prepare('SELECT created_at,last_active,verified_at,expires,uid FROM sessions WHERE token=?').get(token);
+  } finally { db.close(); }
+}
+async function reverify(page, password='test-password') {
+  await page.locator('#verify-password').fill(password);
+  await page.locator('#verify-session [type=submit]').click();
+}
+test('session: persistent cookie, foreground renewal, hourly throttle, idle and absolute deadlines',async({page,request,browser})=>{
+  await createUser(request,'long_session');
+  await login(page,'long_session','test-password');
+  const cookie = (await page.context().cookies(url)).find(c => c.name === 'moye_session');
+  expect(cookie).toMatchObject({httpOnly:true,sameSite:'Strict',path:'/moye/'});
+  expect(cookie.expires-Date.now()/1000).toBeGreaterThan(30*86400-30);
+  const old = await sessionClock(page,'created_at=created_at-86400,last_active=last_active-86400,verified_at=verified_at-86400,expires=expires-86400');
+  const headers = {'X-Moye-User':old.uid,'X-Moye-Request':'1'};
+  await page.request.get(url+'api/session');
+  expect(await sessionClock(page)).toEqual(old);
+  const ctx=await browser.newContext({storageState:await page.context().storageState()});
+  try {
+    const reopened=await ctx.newPage();
+    const renewal=reopened.waitForResponse(r=>r.url().endsWith('/api/session/renew'));
+    await reopened.goto(url);
+    await expect(reopened.locator('#user-name')).toHaveText('long_session');
+    expect(await (await renewal).headerValue('set-cookie')).toContain('Max-Age=2592000');
+    const fresh=await sessionClock(reopened);
+    expect(fresh.expires-fresh.last_active).toBe(30*86400);
+    expect(fresh.verified_at).toBe(old.verified_at);
+    const post=()=>page.request.post(url+'api/session/renew',{headers,data:{}});
+    expect((await post()).headers()['set-cookie']).toBeUndefined();
+    expect(await sessionClock(page)).toEqual(fresh);
+    await sessionClock(page,'created_at=unixepoch()-89*86400,last_active=unixepoch()-7200,expires=unixepoch()+86400');
+    expect((await post()).ok()).toBe(true);
+    const capped=await sessionClock(page);
+    expect(capped.expires-capped.created_at).toBe(90*86400);
+    await sessionClock(page,'created_at=unixepoch()-90*86400');
+    expect((await post()).status()).toBe(401);
+    await sessionClock(page,'created_at=unixepoch()-40*86400,last_active=unixepoch()-30*86400');
+    expect((await post()).status()).toBe(401);
+    expect((await page.request.get(url+'api/workspace',{headers})).status()).toBe(401);
+  } finally { await ctx.close(); }
+});
+
+test('session: expired autosave resumes in place with selection, scroll and folder intact',async({page,request})=>{
+  await createUser(request,'restore_draft');
+  await login(page,'restore_draft','test-password');
+  await page.context().clearCookies();
+  const draft = Array.from({length:160},(_,i)=>'第 '+i+' 行测试内容').join('\n');
+  await value(page,draft);
+  const cm = page.locator('#markdown-editor .CodeMirror');
+  await cm.evaluate(el=>{
+    const editor=el.CodeMirror;
+    editor.focus(); editor.setSelection({line:69,ch:1},{line:69,ch:5}); editor.scrollTo(0,1350);
+  });
+  const position=()=>cm.evaluate(el=>[el.CodeMirror.listSelections(),el.CodeMirror.getScrollInfo().top,
+    document.querySelector('#markdown-preview').scrollTop,document.querySelector('.folder-row.selected').innerText]);
+  await expect(page.locator('#verify-account')).toHaveValue('restore_draft');
+  await expect(page.locator('#verify-account')).not.toBeEditable();
+  const before=await position();
+  expect(before[1]).toBeGreaterThan(0);
+  await reverify(page,'wrong-password');
+  await expect(page.locator('#verify-session .account-error')).toContainText('密码错误');
+  await expect(page.locator('#verify-password')).toHaveValue('');
+  await reverify(page);
+  await expect(page.locator('#verify-session')).toHaveCount(0);
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  expect(await position()).toEqual(before);
+  expect(await readFile(path.join(root,'doc','restore_draft','欢迎来到墨页.md'),'utf8')).toBe(draft);
+});
+
+test('session: administrator step-up protects management and can be cancelled',async({page})=>{
+  await login(page);
+  const old=await sessionClock(page,'verified_at=unixepoch()-43200');
+  const headers={'X-Moye-User':old.uid,'X-Moye-Request':'1'};
+  expect((await page.request.get(url+'api/workspace',{headers})).ok()).toBe(true);
+  expect((await page.request.post(url+'api/users',{headers,data:{}})).status()).toBe(428);
+  expect((await page.request.put(url+'api/password',{headers,data:{}})).status()).toBe(428);
+  await page.locator('#admin-entry').click();
+  await expect(page.locator('#verify-note')).toContainText('12 小时');
+  await page.locator('#verify-cancel').click();
+  await expect(page.locator('.user-table')).toHaveCount(0);
+  await page.locator('#admin-entry').click();
+  await reverify(page,adminPass);
+  await expect(page.locator('.user-table')).toBeVisible();
+  expect((await sessionClock(page)).verified_at).toBeGreaterThan(old.verified_at);
+});
+
+test('session: offline draft retries on reconnect without prompting for a password',async({page,request})=>{
+  await createUser(request,'offline_save');
+  await login(page,'offline_save','test-password');
+  await page.context().setOffline(true);
+  await value(page,'离线草稿');
+  await expect(page.locator('#save-status')).toContainText('网络连接异常，恢复后自动重试');
+  await expect(page.locator('#verify-session')).toHaveCount(0);
+  await page.context().setOffline(false);
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  expect(await readFile(path.join(root,'doc','offline_save','欢迎来到墨页.md'),'utf8')).toBe('离线草稿');
+});
+
+test('session: resume after expiry keeps newer cloud revision and local edits separate',async({page,request})=>{
+  await createUser(request,'restore_conflict');
+  await login(page,'restore_conflict','test-password');
+  const other=await page.context().newPage();
+  await other.goto(url);
+  await expect(other.locator('#user-name')).toHaveText('restore_conflict');
+  await value(other,'其他窗口的版本');
+  await expect(other.locator('#save-status')).toHaveText('已保存到线上云盘');
+  await sessionClock(page,'expires=unixepoch()-1');
+  await value(page,'本页未提交');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('#verify-session')).toBeVisible();
+  await reverify(page);
+  await expect(page.locator('#save-status')).toContainText('其他窗口更新');
+  expect(await page.locator('#markdown-editor .CodeMirror').evaluate(el=>el.CodeMirror.getValue())).toBe('本页未提交');
+  expect(await readFile(path.join(root,'doc','restore_conflict','欢迎来到墨页.md'),'utf8')).toBe('其他窗口的版本');
+});
+
+test('session: another tab switching accounts blocks writes until original identity returns',async({page,request})=>{
+  await createUser(request,'original_writer'); await createUser(request,'another_writer');
+  await login(page,'original_writer','test-password');
+  const headers={'X-Moye-Request':'1'};
+  const switchTo=account=>page.request.post(url+'api/login',{headers,data:{account,password:'test-password'}});
+  expect((await switchTo('another_writer')).ok()).toBe(true);
+  await value(page,'仅属于原账号的内容');
+  await expect(page.locator('#verify-note')).toContainText('账号已变更');
+  await reverify(page);
+  await expect(page.locator('#verify-session [type=submit]')).toBeEnabled();
+  expect((await (await page.request.get(url+'api/session')).json()).user.account).toBe('another_writer');
+  expect((await switchTo('original_writer')).ok()).toBe(true);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('#save-status')).toHaveText('已保存到线上云盘');
+  expect(await readFile(path.join(root,'doc','original_writer','欢迎来到墨页.md'),'utf8')).toBe('仅属于原账号的内容');
+  expect(await readFile(path.join(root,'doc','another_writer','欢迎来到墨页.md'),'utf8')).not.toContain('仅属于原账号的内容');
+});
+
+test('session: migration retains active legacy cookies without reviving expired ones',()=>{
+  require('node:child_process').execFileSync(require('../scripts/start-moye.cjs').findPython(),['-c',`
+import server, tempfile, sqlite3, time
+from types import SimpleNamespace
+from pathlib import Path
+with tempfile.TemporaryDirectory() as tmp:
+    server.DATA = Path(tmp)
+    now = int(time.time())
+    with sqlite3.connect(server.DATA / 'accounts.sqlite3') as db:
+        db.execute("CREATE TABLE sessions(token TEXT PRIMARY KEY, uid TEXT, expires INTEGER)")
+        db.execute("CREATE TABLE users(id TEXT PRIMARY KEY, account TEXT, name TEXT, email TEXT, phone TEXT, avatar INTEGER, admin INTEGER, hash TEXT)")
+        db.execute("INSERT INTO users(id,admin,account) VALUES('uid',1,'admin')")
+        db.executemany("INSERT INTO sessions VALUES(?,'uid',?)",[(server.token_key('active'),now+43100),(server.token_key('expired'),now-1)])
+    db.close()
+    server.initialize()
+    with server.database() as db, db:
+        assert not server.session_user(db,server.token_key('expired'))
+        record = server.session_user(db,server.token_key('active'))
+        assert record['created_at']==record['verified_at']==now-100
+        request = SimpleNamespace(method='POST',headers={'Cookie':'moye_session=active','X-Moye-User':'uid'},query_params={},client=None)
+        api = server.WebAPI(request,'https://example.org/moye',None,None)
+        api.api(db,'session/renew',{})
+        assert 'Max-Age=2592000; Secure' in api.cookie
+        updated = dict(server.session_user(db,server.token_key('active')))
+    server.initialize()
+    with server.database() as db:
+        assert updated==dict(server.session_user(db,server.token_key('active')))
+`]);
+});
+
+test('session: hidden tabs stay idle, wake probes check without extending, activity renews',async({page,request})=>{
+  await createUser(request,'idle_tab');
+  await page.clock.install();
+  await login(page,'idle_tab','test-password');
+  await page.waitForLoadState('networkidle');
+  const old=await sessionClock(page,'created_at=created_at-7200,last_active=last_active-7200,expires=expires-7200');
+  const probes=[];
+  page.on('request',r=>{ if(r.url().includes('/api/session')) probes.push(r.url()); });
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.fastForward(4*3600000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  expect(await sessionClock(page)).toEqual(old);
+  expect(probes).toHaveLength(0);
+  await page.evaluate(()=>{delete document.hidden;});
+  const probe=page.waitForResponse(r=>r.url().endsWith('/api/session'));
+  await page.clock.fastForward(3*3600000);
+  await probe;
+  expect(await sessionClock(page)).toEqual(old);
+  const renewal=page.waitForResponse(r=>r.url().endsWith('/api/session/renew'));
+  await page.keyboard.press('ArrowDown');
+  await renewal;
+  expect((await sessionClock(page)).last_active).toBeGreaterThan(old.last_active);
+  await sessionClock(page,'expires=unixepoch()-1');
+  await page.clock.fastForward(2*3600000);
+  await expect(page.locator('#verify-session')).toBeVisible();
+});
+
+test('session: deleting and recreating the same login cannot inherit a pending save',async({page,request})=>{
+  await createUser(request,'recycled');
+  await login(page,'recycled','test-password');
+  const old=await sessionClock(page);
+  const admin=(await (await request.get(url+'api/session')).json()).user;
+  const headers={'X-Moye-Request':'1','X-Moye-User':admin.id};
+  expect((await request.delete(url+'api/users/'+old.uid,{headers,data:{}})).ok()).toBe(true);
+  await createUser(request,'recycled');
+  await value(page,'原用户的内容');
+  await expect(page.locator('#verify-account')).toHaveValue('recycled');
+  await reverify(page);
+  await expect(page.locator('#verify-note')).toContainText('账号已变更');
+  expect((await (await page.request.get(url+'api/session')).json()).user).toBeNull();
+  expect(await readFile(path.join(root,'doc','recycled','欢迎来到墨页.md'),'utf8')).not.toContain('原用户的内容');
+});
+
+test('session: temporary outage on browser restart automatically rechecks the cookie',async({page,request})=>{
+  await createUser(request,'reopen_session');
+  await login(page,'reopen_session','test-password');
+  await page.route('**/api/session',route=>route.fulfill({status:503,body:'maintenance'}),{times:1});
+  await page.clock.install();
+  await page.reload();
+  await expect(page.locator('#login-error')).toHaveText('网络连接异常，恢复后自动重试');
+  await page.clock.fastForward(16000);
+  await expect(page.locator('#user-name')).toHaveText('reopen_session');
+  await expect(page.locator('#user-name')).toBeVisible();
 });
